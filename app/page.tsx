@@ -172,6 +172,7 @@ export default function Home() {
   const [speakingRate, setSpeakingRate] = useState(DEFAULT_SPEAKING_RATE);
   const [wordsPerMinute, setWordsPerMinute] = useState(DEFAULT_WORDS_PER_MINUTE);
   const [maxSyncOffset, setMaxSyncOffset] = useState(DEFAULT_MAX_SYNC_OFFSET);
+  const [settingsRestored, setSettingsRestored] = useState(false);
   const [playingScene, setPlayingScene] = useState<number | null>(null);
   const [isAudioLoading, setIsAudioLoading] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -372,6 +373,7 @@ export default function Home() {
       if (savedWordsPerMinute) setWordsPerMinute(Number(savedWordsPerMinute));
       const savedMaxSyncOffset = localStorage.getItem("maxSyncOffset");
       if (savedMaxSyncOffset) setMaxSyncOffset(Number(savedMaxSyncOffset));
+      setSettingsRestored(true);
 
       const lastVideo = await loadVideo();
       if (lastVideo) {
@@ -403,12 +405,15 @@ export default function Home() {
     loadLastSession();
   }, []);
 
-  useEffect(() => { localStorage.setItem("userPrompt", prompt); }, [prompt]);
-  useEffect(() => { localStorage.setItem("userAudioSummaryPrompt", audioSummaryPrompt); }, [audioSummaryPrompt]);
-  useEffect(() => { localStorage.setItem("selectedModel", selectedModel); }, [selectedModel]);
-  useEffect(() => { localStorage.setItem("speakingRate", speakingRate.toString()); }, [speakingRate]);
-  useEffect(() => { localStorage.setItem("wordsPerMinute", wordsPerMinute.toString()); }, [wordsPerMinute]);
-  useEffect(() => { localStorage.setItem("maxSyncOffset", maxSyncOffset.toString()); }, [maxSyncOffset]);
+  // The settings are stored only once the saved ones have been applied. Before that the state
+  // still holds the defaults, and storing them would lose the saved settings in development,
+  // where React StrictMode runs the effect above a second time and would read the defaults back.
+  useEffect(() => { if (settingsRestored) localStorage.setItem("userPrompt", prompt); }, [settingsRestored, prompt]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("userAudioSummaryPrompt", audioSummaryPrompt); }, [settingsRestored, audioSummaryPrompt]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("selectedModel", selectedModel); }, [settingsRestored, selectedModel]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("speakingRate", speakingRate.toString()); }, [settingsRestored, speakingRate]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("wordsPerMinute", wordsPerMinute.toString()); }, [settingsRestored, wordsPerMinute]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("maxSyncOffset", maxSyncOffset.toString()); }, [settingsRestored, maxSyncOffset]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
