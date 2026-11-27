@@ -30,7 +30,12 @@ const client = new TextToSpeechClient();
  */
 export async function synthesizeSpeechHandler(req: NextRequest) {
   try {
-    const body = await req.json();
+    // A body that is not JSON at all is rejected like any other value that is not a JSON object.
+    const parsedBody: unknown = await req.json().catch(() => null);
+    if (typeof parsedBody !== 'object' || parsedBody === null || Array.isArray(parsedBody)) {
+      return NextResponse.json({ error: 'The request body must be a JSON object.' }, { status: 400 });
+    }
+    const body = parsedBody as Record<string, unknown>;
     const text: unknown = body.text;
     const voiceName: unknown = body.voice || DEFAULT_VOICE; // e.g., "Algenib"
     const language: unknown = body.language || DEFAULT_LANGUAGE;
