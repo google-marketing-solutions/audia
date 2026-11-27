@@ -72,6 +72,7 @@ import {
   type ModelType,
 } from './lib/constants';
 import {cn} from './lib/utils';
+import {validateVideoUpload} from './lib/validation';
 
 /** Error message and optional developer details displayed in the UI. */
 export interface ErrorState {
@@ -439,13 +440,22 @@ export default function Home() {
 
 
   /**
-   * Handles the selection of a local video file.
+   * Handles the selection of a local video file. A file the server would reject is refused
+   * right away instead of after its upload.
    * @param event - The input change event containing the uploaded file.
    * @return Void
    */
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = event.target.files?.[0];
     if (selectedFile) {
+      const uploadError = validateVideoUpload(selectedFile);
+      if (uploadError) {
+        setError({ message: uploadError });
+        // Without the reset, picking the same file again would not fire a change event.
+        event.target.value = '';
+        return;
+      }
+      setError(null);
       setFile(selectedFile);
       saveVideo(selectedFile);
       const url = URL.createObjectURL(selectedFile);
