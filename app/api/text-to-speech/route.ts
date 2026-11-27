@@ -18,6 +18,7 @@
 import {TextToSpeechClient} from '@google-cloud/text-to-speech';
 import {NextRequest, NextResponse} from 'next/server';
 import {DEFAULT_LANGUAGE, DEFAULT_SPEAKING_RATE, DEFAULT_VOICE} from '@/app/lib/constants';
+import {mergeWavAudio, splitTextForSpeech} from '@/app/lib/speechChunks';
 import {
   isSupportedLanguage,
   isSupportedSpeakingRate,
@@ -60,7 +61,6 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
     }
 
     const request = {
-      input: { text },
       voice: {
         languageCode: language,
         name: `${language}-Chirp3-HD-${voiceName}`, // Map short name to full Vertex AI voice name with language
@@ -71,21 +71,26 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
       },
     };
 
-    const [response] = await client.synthesizeSpeech(request);
-    const audioContent = response.audioContent;
+    // The API limits the text of a single request, so a long script is synthesized chunk by
+    // chunk. A text that fits takes one request, and its audio is returned as it was received.
+    const audioParts: Buffer[] = [];
+    for (const chunk of splitTextForSpeech(text)) {
+      const [response] = await client.synthesizeSpeech({ ...request, input: { text: chunk } });
+      const audioContent = response.audioContent;
 
-    if (!audioContent) {
-      throw new Error('No audio content received from Vertex AI TTS.');
-    }
+      if (!audioContent) {
+        throw new Error('No audio content received from Vertex AI TTS.');
+      }
 
-    // audioContent can be a string (base64) or Uint8Array
-    // We need to return it as a Blob or Buffer
-    let audioBuffer: Buffer;
-    if (typeof audioContent === 'string') {
-      audioBuffer = Buffer.from(audioContent, 'base64');
-    } else {
-      audioBuffer = Buffer.from(audioContent);
+      // audioContent can be a string (base64) or Uint8Array
+      // We need to return it as a Blob or Buffer
+      if (typeof audioContent === 'string') {
+        audioParts.push(Buffer.from(audioContent, 'base64'));
+      } else {
+        audioParts.push(Buffer.from(audioContent));
+      }
     }
+    const audioBuffer = audioParts.length === 1 ? audioParts[0] : mergeWavAudio(audioParts);
 
     return new NextResponse(new Blob([new Uint8Array(audioBuffer)]), {
       status: 200,
