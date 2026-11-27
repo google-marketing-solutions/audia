@@ -19,8 +19,6 @@ import {v1, protos} from '@google-cloud/video-intelligence';
 import {Storage} from '@google-cloud/storage';
 import {GoogleGenAI, Type} from '@google/genai';
 import {randomUUID} from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import {getVertexLocation} from './validation';
 
 /** Type alias for Google Cloud Video Intelligence annotation results. */
@@ -44,8 +42,8 @@ export async function analyzeVideoBuffer(
   languageCode = 'en-US'
 ) {
   // We upload to GCS because Video Intelligence API has a 50MB limit for base64 inline content
-  const bucketName = finalBucketName;
-  if (!bucketName) {
+  const bucketName = process.env.GCS_BUCKET_NAME;
+  if (!bucketName || bucketName === 'undefined') {
     throw new Error(
       'GCS_BUCKET_NAME is not configured. Please set GCS_BUCKET_NAME in configuration.env or environment variables.'
     );
@@ -322,31 +320,6 @@ export function flattenVideoAnnotations(
   return events;
 }
 
-let gcpProjectId = process.env.GCP_PROJECT_ID;
-let gcsBucketName = process.env.GCS_BUCKET_NAME;
-
-try {
-  const envPath = path.join(process.cwd(), 'configuration.env');
-  if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf8');
-    const projectMatch = envContent.match(/^GCP_PROJECT_ID=(.*)$/m);
-    if (projectMatch && projectMatch[1]) {
-      gcpProjectId = projectMatch[1].trim().replace(/^["']|["']$/g, '');
-    }
-    const bucketMatch = envContent.match(/^GCS_BUCKET_NAME=(.*)$/m);
-    if (bucketMatch && bucketMatch[1]) {
-      gcsBucketName = bucketMatch[1].trim().replace(/^["']|["']$/g, '');
-    }
-  }
-} catch {
-  console.warn('Could not read configuration.env');
-}
-
-const finalProject =
-  gcpProjectId && gcpProjectId !== 'undefined' ? gcpProjectId : '';
-const finalBucketName =
-  gcsBucketName && gcsBucketName !== 'undefined' ? gcsBucketName : '';
-
 const DEFAULT_PROMPT_TEMPLATE = `
 You are an expert video analysis editor.
 I am providing you with a flattened JSON timeline of video analysis events (which includes spoken text, visual text, labels, and objects).
@@ -374,7 +347,8 @@ export async function enhanceVideoAnalysis(
   model: string,
   promptTemplate: string = DEFAULT_PROMPT_TEMPLATE
 ): Promise<FlattenedEvent[]> {
-  if (!finalProject) {
+  const project = process.env.GCP_PROJECT_ID;
+  if (!project || project === 'undefined') {
     throw new Error(
       'GCP_PROJECT_ID is not configured. Please set GCP_PROJECT_ID in configuration.env or environment variables.'
     );
@@ -382,7 +356,7 @@ export async function enhanceVideoAnalysis(
 
   const aiClient = new GoogleGenAI({
     vertexai: true,
-    project: finalProject,
+    project,
     location: getVertexLocation(),
   });
 
