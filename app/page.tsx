@@ -255,6 +255,7 @@ export default function Home() {
       };
 
       const response = await generateContentAction(fullPrompt, selectedModel, responseSchema);
+      if (response.error) throw new Error(response.error);
       let generatedText = response.text || "";
 
       try {

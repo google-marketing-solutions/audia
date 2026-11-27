@@ -22,13 +22,25 @@ import {getVertexLocation, isSupportedModel, toClientErrorDetails} from '@/app/l
 
 /**
  * Generates content using Vertex AI Gemini and returns the generated text.
+ *
+ * Failures are returned instead of thrown: Next.js withholds the message of an error thrown by
+ * a Server Action in production builds, so it would never reach the user.
+ *
+ * @param prompt - The prompt to send to the model.
+ * @param model - The identifier of the Gemini model to use.
+ * @param schema - Optional JSON schema the response has to follow.
+ * @return The generated text, or an error message that is safe to show to the user.
  */
-export async function generateContentAction(prompt: string, model: string, schema?: Record<string, unknown>) {
+export async function generateContentAction(
+  prompt: string,
+  model: string,
+  schema?: Record<string, unknown>
+): Promise<{text?: string; error?: string}> {
   if (!isSupportedModel(model)) {
-    throw new Error('Unsupported model.');
+    return { error: 'Unsupported model.' };
   }
   if (typeof prompt !== 'string' || !prompt.trim()) {
-    throw new Error('A prompt is required.');
+    return { error: 'A prompt is required.' };
   }
 
   try {
@@ -61,6 +73,6 @@ export async function generateContentAction(prompt: string, model: string, schem
     };
   } catch (error) {
     const details = toClientErrorDetails('Error in generateContentAction', error);
-    throw new Error(details ?? 'Error generating content. Please check the server logs.');
+    return { error: details ?? 'Error generating content. Please check the server logs.' };
   }
 }
