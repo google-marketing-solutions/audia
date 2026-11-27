@@ -272,8 +272,10 @@ export default function Home() {
         const newAnalysis = {
           ...prev,
           audio_track: {
-            ...(prev.audio_track || { voice: selectedVoice, language: selectedLanguage, speakingRate }),
-            description: generatedText
+            ...(prev.audio_track || { voice: selectedVoice, speakingRate }),
+            description: generatedText,
+            // The language of the new text, not the one stored with an earlier text.
+            language: selectedLanguage,
           }
         };
         saveAnalysis(newAnalysis);
