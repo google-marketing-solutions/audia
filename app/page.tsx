@@ -606,11 +606,9 @@ export default function Home() {
 
   /**
    * Submits a fresh analysis operation to the Gemini backend, using either a local file or YouTube URL.
-   * @param fileToAnalyze - The local video file (if available).
-   * @param youtubeUrlToAnalyze - The YouTube URL (if available).
    * @return A promise that resolves when the analysis is successfully submitted and parsed.
    */
-  const handleAnalyzeVideo = async (fileToAnalyze: File | null, youtubeUrlToAnalyze?: string) => {
+  const handleAnalyzeVideo = async () => {
     setIsLoading(true);
     setAnalysis(null);
     if (summaryAudioUrl) URL.revokeObjectURL(summaryAudioUrl);
@@ -621,12 +619,6 @@ export default function Home() {
     // The new analysis replaces the stored one and its audio, as picking another file does.
     clearAnalysis();
     clearAudio();
-
-    const formData = new FormData();
-    if (fileToAnalyze) formData.append("file", fileToAnalyze);
-    if (youtubeUrlToAnalyze) formData.append("youtubeUrl", youtubeUrlToAnalyze);
-
-    formData.append("model", selectedModel);
 
     abortControllerRef.current = new AbortController();
 
@@ -1105,7 +1097,7 @@ export default function Home() {
                     onClick={() =>
                       isLoading
                         ? handleCancel()
-                        : handleAnalyzeVideo(file, youtubeUrl)
+                        : handleAnalyzeVideo()
                     }
                     className={cn(
                       'px-6 py-2 rounded-lg font-medium flex items-center gap-2 transition-all shadow-lg shadow-blue-500/20',
