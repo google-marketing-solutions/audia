@@ -16,11 +16,45 @@
  */
 
 /**
- * API error payload returned by backend endpoints.
+ * Error reported by a backend endpoint, with the optional developer details of its payload.
  */
-export interface ApiError {
-  message: string;
+export class ApiError extends Error {
   details?: string;
+
+  /**
+   * @param message - The error message to show to the user.
+   * @param details - The developer details sent by the server, if any.
+   */
+  constructor(message: string, details?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.details = details;
+  }
+}
+
+/**
+ * Builds the error for a failed response.
+ *
+ * The API routes answer with a JSON payload `{error, details}`. A response that never reached
+ * them is not JSON (Cloud Run answers 413 and 504 with an HTML page), so it is reported with
+ * its HTTP status instead.
+ *
+ * @param response - The response with an error status.
+ * @param fallbackMessage - Names the failed operation if the server sent no error message.
+ * @return The error to throw.
+ */
+async function toApiError(response: Response, fallbackMessage: string): Promise<ApiError> {
+  const body = await response.text();
+  let payload: {error?: unknown; details?: unknown} | null = null;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    // Not JSON: report the HTTP status below.
+  }
+  if (typeof payload?.error === 'string' && payload.error) {
+    return new ApiError(payload.error, typeof payload.details === 'string' ? payload.details : undefined);
+  }
+  return new ApiError(`${fallbackMessage} (HTTP ${response.status}).`);
 }
 
 /**
@@ -38,6 +72,7 @@ export interface AnalyzeVideoResponse {
  * @param language - The language code (e.g., 'en-US').
  * @param speakingRate - The speed of the synthesized speech.
  * @return A promise that resolves to a Blob containing the audio data.
+ * @throws ApiError if the server answers with an error status.
  */
 export async function generateSpeechApi(
   text: string,
@@ -52,8 +87,7 @@ export async function generateSpeechApi(
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw { message: errorData.error || 'Error generating audio.', details: errorData.details } as ApiError;
+    throw await toApiError(response, 'Error generating audio');
   }
 
   return response.blob();
@@ -68,6 +102,7 @@ export async function generateSpeechApi(
  * @param model - The identifier of the AI model to use.
  * @param signal - Optional AbortSignal to cancel the fetch request.
  * @return A promise that resolves to an object containing the parsed analysis.
+ * @throws ApiError if the server answers with an error status.
  */
 export async function analyzeVideoApi(
   file: File | null,
@@ -89,8 +124,7 @@ export async function analyzeVideoApi(
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw { message: errorData.error || "An error occurred.", details: errorData.details } as ApiError;
+    throw await toApiError(response, 'Error analyzing video');
   }
 
   const data = await response.json();

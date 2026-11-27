@@ -52,7 +52,7 @@ import {
 
 import {generateContentAction} from "./actions/gemini";
 import {SettingsModal} from './components/SettingsModal';
-import {analyzeVideoApi, generateSpeechApi} from './lib/api';
+import {analyzeVideoApi, ApiError, generateSpeechApi} from './lib/api';
 import {
   APP_TAGLINE,
   APP_VERSION,
@@ -623,7 +623,8 @@ export default function Home() {
       if (err instanceof Error && err.name === "AbortError") return;
 
       const message = err instanceof Error ? err.message : "An unexpected error occurred.";
-      const details = (err as {details?: string})?.details || (err instanceof Error ? err.stack : String(err));
+      // An error reported by the backend only has the details the server sent, if any.
+      const details = err instanceof ApiError ? err.details : (err instanceof Error ? err.stack : String(err));
 
       setError({ message, details });
     } finally {
@@ -665,7 +666,9 @@ export default function Home() {
       audioRef.current.onended = () => { setPlayingScene(null); };
       setPlayingScene(sceneIndex);
     } catch (err: unknown) {
-      if (err instanceof Error) {
+      if (err instanceof ApiError) {
+        setError({ message: err.message, details: err.details });
+      } else if (err instanceof Error) {
         setError({ message: err.message || 'An unexpected error occurred.', details: err.stack });
       } else {
         setError({ message: 'An unexpected error occurred.', details: String(err) });
