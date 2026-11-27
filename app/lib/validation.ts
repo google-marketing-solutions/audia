@@ -16,11 +16,15 @@
  */
 
 /**
- * Server-side input validation shared by the API routes and Server Actions.
+ * Input validation shared by the API routes, the Server Actions and the page.
  *
  * Every value that ends up in a Google Cloud request (model name, endpoint location, media URI)
  * is checked against an allowlist here, so that callers cannot redirect requests or read
  * resources the service account has access to.
+ *
+ * The page imports `validateVideoUpload` to reject a video before it is uploaded. That makes this
+ * file part of the browser bundle: it must stay free of server-only imports, and the server
+ * still has to repeat every check.
  */
 
 import {LANGUAGES, SUPPORTED_MODELS, VOICES, type ModelType} from './constants';
