@@ -20,7 +20,9 @@
 # IAP only exposes its IAM resource once the service exists, therefore this script has to
 # run after the Cloud Run deployment.
 
-set -e
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # --- Configuration ---
 if [[ -f configuration.env ]]; then
@@ -30,7 +32,7 @@ if [[ -f configuration.env ]]; then
   set +a
 fi
 
-if [[ -z "$GCP_PROJECT_ID" ]] || [[ -z "$SERVICE_NAME" ]] || [[ -z "$CLOUD_RUN_REGION" ]]; then
+if [[ -z "${GCP_PROJECT_ID:-}" ]] || [[ -z "${SERVICE_NAME:-}" ]] || [[ -z "${CLOUD_RUN_REGION:-}" ]]; then
   echo "Error: Please set GCP_PROJECT_ID, SERVICE_NAME and CLOUD_RUN_REGION in configuration.env"
   exit 1
 fi
@@ -38,23 +40,27 @@ fi
 IAP_ROLE="roles/iap.httpsResourceAccessor"
 
 # The deploying user is always included so that a fresh deployment stays reachable.
-CURRENT_USER=$(gcloud config get-value account)
-MEMBERS="$IAP_MEMBERS"
+CURRENT_USER=$(gcloud config get-value account 2>/dev/null || true)
+MEMBERS="${IAP_MEMBERS:-}"
 if [[ -n "$CURRENT_USER" ]]; then
-  MEMBERS="user:${CURRENT_USER},${MEMBERS}"
+  if [[ "$CURRENT_USER" == *.gserviceaccount.com ]]; then
+    MEMBERS="serviceAccount:${CURRENT_USER},${MEMBERS}"
+  else
+    MEMBERS="user:${CURRENT_USER},${MEMBERS}"
+  fi
 fi
 
 # Public principals would expose the app, its Gemini quota and its service account to anyone.
-if echo "$MEMBERS" | tr ',' '\n' | grep -q -E '^[[:space:]]*(allUsers|allAuthenticatedUsers)[[:space:]]*$'; then
+if tr ',' '\n' <<< "$MEMBERS" | grep -q -E '^[[:space:]]*(allUsers|allAuthenticatedUsers)[[:space:]]*$'; then
   echo "Error: IAP_MEMBERS must not contain allUsers or allAuthenticatedUsers."
   echo "     Use named principals such as user:alice@example.com or group:team@example.com."
   exit 1
 fi
 
 echo "Granting IAP access to '$SERVICE_NAME' in '$CLOUD_RUN_REGION'..."
-echo "$MEMBERS" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | while read -r MEMBER; do
+tr ',' '\n' <<< "$MEMBERS" | sed '/^[[:space:]]*$/d' | while read -r MEMBER; do
   echo "   -> $MEMBER"
-  gcloud beta iap web add-iam-policy-binding \
+  gcloud iap web add-iam-policy-binding \
     --resource-type=cloud-run \
     --service="$SERVICE_NAME" \
     --region="$CLOUD_RUN_REGION" \

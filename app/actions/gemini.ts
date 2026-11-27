@@ -18,11 +18,10 @@
 "use server";
 
 import {GoogleGenAI} from '@google/genai';
-import {calculateGeminiCost} from '@/app/lib/server/pricing';
 import {getVertexLocation, isSupportedModel, toClientErrorDetails} from '@/app/lib/validation';
 
 /**
- * Generates content using Vertex AI Gemini and returns the text, usage metadata, and estimated cost.
+ * Generates content using Vertex AI Gemini and returns the generated text.
  */
 export async function generateContentAction(prompt: string, model: string, schema?: Record<string, unknown>) {
   if (!isSupportedModel(model)) {
@@ -57,12 +56,8 @@ export async function generateContentAction(prompt: string, model: string, schem
       ...(Object.keys(config).length > 0 && { config }),
     });
 
-    const estimatedCost = calculateGeminiCost(response);
-
     return {
       text: response.text,
-      usageMetadata: response.usageMetadata,
-      estimatedCost,
     };
   } catch (error) {
     const details = toClientErrorDetails('Error in generateContentAction', error);

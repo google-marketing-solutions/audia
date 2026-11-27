@@ -18,13 +18,14 @@
 import {AnimatePresence, motion} from 'framer-motion';
 import {useEffect, useRef, useState} from 'react';
 import {Play, RotateCcw, Settings, Info} from 'react-feather';
-import {getPricingApi} from '../lib/api';
-import type {PricingConfig} from '../lib/server/pricing';
 import {
   APP_VERSION,
+  DEFAULT_MODEL,
   DEFAULT_SPEAKING_RATE,
   DEFAULT_WORDS_PER_MINUTE,
   DEFAULT_MAX_SYNC_OFFSET,
+  MODEL_LABELS,
+  SUPPORTED_MODELS,
   ModelType,
 } from '../lib/constants';
 
@@ -50,16 +51,6 @@ interface SettingsModalProps {
     wordsPerMinute: number;
     maxSyncOffset: number;
   };
-  sessionCostData?: {
-    totalPromptTokens: number;
-    totalCandidatesTokens: number;
-    totalCachedTokens: number;
-    totalThoughtsTokens: number;
-    ttsCharacters: number;
-    geminiRuns: number;
-    ttsRuns: number;
-    totalEstimatedCost: number;
-  };
   voices: Array<{ name: string; gender: string; url: string }>;
   defaultPrompt: string;
   defaultAudioSummaryPrompt: string;
@@ -82,11 +73,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onSave,
   initialSettings,
-  sessionCostData,
   voices,
   defaultPrompt,
   defaultAudioSummaryPrompt,
-  defaultModel = 'gemini-3.1-pro-preview',
+  defaultModel = DEFAULT_MODEL,
   defaultVoice = 'Algenib',
   defaultSpeakingRate = DEFAULT_SPEAKING_RATE,
   defaultWordsPerMinute = DEFAULT_WORDS_PER_MINUTE,
@@ -109,32 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     initialSettings.maxSyncOffset
   );
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
-  const [pricingConfig, setPricingConfig] = useState<PricingConfig | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
-
-  useEffect(() => {
-    getPricingApi()
-      .then(cfg => setPricingConfig(cfg))
-      .catch(console.error);
-  }, []);
-
-  const getEstimatedCost = () => {
-    if (!sessionCostData) return '0.0000';
-    return sessionCostData.totalEstimatedCost.toFixed(4);
-  };
-
-  const isFlash = model.includes('flash');
-  const inputPrice = pricingConfig
-    ? isFlash
-      ? pricingConfig.gemini.flash.inputPer1M
-      : pricingConfig.gemini.pro.inputPer1M
-    : '...';
-  const outputPrice = pricingConfig
-    ? isFlash
-      ? pricingConfig.gemini.flash.outputPer1M
-      : pricingConfig.gemini.pro.outputPer1M
-    : '...';
-  const ttsPrice = pricingConfig ? pricingConfig.tts.chirp3HdPer1MChars : '...';
 
   // Cleanup preview audio on unmount
   useEffect(() => {
@@ -297,15 +262,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={model}
                       onChange={e => setModel(e.target.value as ModelType)}
                     >
-                      <option value="gemini-3.1-pro-preview">
-                        Gemini 3.1 Pro Preview
-                      </option>
-                      <option value="gemini-3.8-flash">
-                        Gemini 3.8 Flash
-                      </option>
-                      <option value="gemini-3.5-flash">
-                        Gemini 3.5 Flash
-                      </option>
+                      {SUPPORTED_MODELS.map(modelId => (
+                        <option key={modelId} value={modelId}>
+                          {MODEL_LABELS[modelId]}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -413,113 +374,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
-
-              {sessionCostData &&
-                (sessionCostData.geminiRuns > 0 ||
-                  sessionCostData.ttsRuns > 0) && (
-                  <div className="hidden mt-6 p-4 bg-[var(--primary)]/5 border border-[var(--primary)]/20 rounded-xl">
-                    <h3 className="text-sm font-semibold text-[var(--foreground)] mb-4 flex items-center justify-between">
-                      <div>
-                        Total Session Cost
-                        <span className="block text-[10px] font-normal text-[var(--text-secondary)]">
-                          Since last video load
-                        </span>
-                      </div>
-                      <span className="font-bold text-[var(--primary)] text-right">
-                        ${getEstimatedCost()}
-                      </span>
-                    </h3>
-
-                    {sessionCostData.geminiRuns > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-[10px] uppercase font-bold tracking-wider text-[var(--text-secondary)] mb-2 flex justify-between">
-                          <span>
-                            Gemini API ({sessionCostData.geminiRuns} generation
-                            {sessionCostData.geminiRuns > 1 ? 's' : ''})
-                          </span>
-                          <span className="opacity-70 normal-case">
-                            ${inputPrice}/1M In, ${outputPrice}/1M Out
-                          </span>
-                        </h4>
-                        <div className="grid grid-cols-2 gap-4 text-xs">
-                          <div>
-                            <span className="block text-[var(--text-secondary)] opacity-80">
-                              Total Input
-                            </span>
-                            <span className="font-medium">
-                              {sessionCostData.totalPromptTokens.toLocaleString()}
-                            </span>
-                          </div>
-                          {sessionCostData.totalCachedTokens > 0 && (
-                            <div>
-                              <span className="block text-[var(--text-secondary)] opacity-80">
-                                Cached Input
-                              </span>
-                              <span className="font-medium text-green-600 dark:text-green-400">
-                                {sessionCostData.totalCachedTokens.toLocaleString()}
-                              </span>
-                            </div>
-                          )}
-                          <div>
-                            <span className="block text-[var(--text-secondary)] opacity-80">
-                              Total Output
-                            </span>
-                            <span className="font-medium">
-                              {sessionCostData.totalCandidatesTokens.toLocaleString()}
-                            </span>
-                          </div>
-                          {sessionCostData.totalThoughtsTokens > 0 && (
-                            <div>
-                              <span className="block text-[var(--text-secondary)] opacity-80">
-                                Thinking Tokens*
-                              </span>
-                              <span className="font-medium text-amber-600 dark:text-amber-400">
-                                {sessionCostData.totalThoughtsTokens.toLocaleString()}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {sessionCostData.ttsRuns > 0 && (
-                      <div className="mb-2 pt-3 border-t border-[var(--primary)]/10">
-                        <h4 className="text-[10px] uppercase font-bold tracking-wider text-[var(--text-secondary)] mb-2 flex justify-between">
-                          <span>
-                            Cloud TTS ({sessionCostData.ttsRuns} generation
-                            {sessionCostData.ttsRuns > 1 ? 's' : ''})
-                          </span>
-                          <span className="opacity-70 normal-case">
-                            Chirp3 HD (${ttsPrice}/1M)
-                          </span>
-                        </h4>
-                        <div className="text-xs">
-                          <span className="block text-[var(--text-secondary)] opacity-80">
-                            Synthesized Characters
-                          </span>
-                          <span className="font-medium">
-                            {sessionCostData.ttsCharacters.toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <p className="text-[10px] text-[var(--text-secondary)] italic mt-4 pt-3 border-t border-[var(--primary)]/10">
-                      * Estimated total costs for the current session. Gemini
-                      output limits include &quot;thinking&quot; tokens. Actual
-                      costs depend on cloud billing tier. See{' '}
-                      <a
-                        href="https://cloud.google.com/vertex-ai/generative-ai/pricing"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[var(--primary)] hover:underline"
-                      >
-                        Pricing Docs
-                      </a>
-                      .
-                    </p>
-                  </div>
-                )}
             </div>
 
             <div className="flex justify-between items-center mt-8 pt-4 border-t border-[var(--card-border)]">

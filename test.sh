@@ -19,7 +19,7 @@ echo "This endpoint runs the full pipeline: Video Intelligence -> Enhance -> Gem
 
 # Provide a sample prompt similar to what the UI might send
 PROMPT="Analyze this video and identify distinct scenes. For each scene, describe the visual content, any text visible on screen, and the spoken words."
-MODEL="gemini-3.1-pro-preview"
+MODEL="gemini-4-hydrogen"
 
 curl -s -X POST http://localhost:3000/api/analyze \
   -F "file=@test_data/test.mp4;type=video/mp4" \

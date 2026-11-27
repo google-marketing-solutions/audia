@@ -65,6 +65,7 @@ import {
   DEFAULT_WORDS_PER_MINUTE,
   DEFAULT_MAX_SYNC_OFFSET,
   LANGUAGES,
+  MODEL_LABELS,
   SUPPORTED_MODELS,
   SYNC_ORIGINAL_VIDEO_VOLUME,
   VOICES,
@@ -109,39 +110,6 @@ export interface VideoPlayerElement extends HTMLVideoElement {
   seekTo?: (amount: number, type?: 'seconds' | 'fraction') => void;
   getInternalPlayer?: () => { unloadModule?: (module: string) => void } | null;
 }
-
-/** Token usage metadata returned by Vertex AI Gemini. */
-export interface UsageMetadata {
-  promptTokenCount: number;
-  candidatesTokenCount: number;
-  totalTokenCount: number;
-  cachedContentTokenCount?: number;
-  toolUsePromptTokenCount?: number;
-  thoughtsTokenCount?: number;
-}
-
-/** Cumulative session usage and cost metrics. */
-export interface SessionCostData {
-  totalPromptTokens: number;
-  totalCandidatesTokens: number;
-  totalCachedTokens: number;
-  totalThoughtsTokens: number;
-  ttsCharacters: number;
-  geminiRuns: number;
-  ttsRuns: number;
-  totalEstimatedCost: number;
-}
-
-const INITIAL_SESSION_COSTData: SessionCostData = {
-  totalPromptTokens: 0,
-  totalCandidatesTokens: 0,
-  totalCachedTokens: 0,
-  totalThoughtsTokens: 0,
-  ttsCharacters: 0,
-  geminiRuns: 0,
-  ttsRuns: 0,
-  totalEstimatedCost: 0
-};
 
 function getDurationPromptConstraint(videoDurationSeconds: number, targetWordsPerMinute: number) : string {
   const targetWordCount = Math.floor(videoDurationSeconds * (targetWordsPerMinute / 60));
@@ -203,7 +171,6 @@ export default function Home() {
   const [speakingRate, setSpeakingRate] = useState(DEFAULT_SPEAKING_RATE);
   const [wordsPerMinute, setWordsPerMinute] = useState(DEFAULT_WORDS_PER_MINUTE);
   const [maxSyncOffset, setMaxSyncOffset] = useState(DEFAULT_MAX_SYNC_OFFSET);
-  const [sessionCostData, setSessionCostData] = useState<SessionCostData>(INITIAL_SESSION_COSTData);
   const [playingScene, setPlayingScene] = useState<number | null>(null);
   const [isAudioLoading, setIsAudioLoading] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -299,45 +266,26 @@ export default function Home() {
         console.warn("Failed to parse JSON response:", e);
       }
 
-      if (response.usageMetadata) {
-        setSessionCostData(prev => {
-          const updated = {
-            ...prev,
-            totalPromptTokens: prev.totalPromptTokens + (response.usageMetadata?.promptTokenCount || 0),
-            totalCandidatesTokens: prev.totalCandidatesTokens + (response.usageMetadata?.candidatesTokenCount || 0),
-            totalCachedTokens: prev.totalCachedTokens + (response.usageMetadata?.cachedContentTokenCount || 0),
-            totalThoughtsTokens: prev.totalThoughtsTokens + (response.usageMetadata?.thoughtsTokenCount || 0),
-            totalEstimatedCost: prev.totalEstimatedCost + (response.estimatedCost || 0),
-            geminiRuns: prev.geminiRuns + 1
-          };
-          localStorage.setItem("sessionCostData", JSON.stringify(updated));
-          return updated;
-        });
-      }
+      setAnalysis((prev) => {
+        if (!prev) return null;
+        const newAnalysis = {
+          ...prev,
+          audio_track: {
+            ...(prev.audio_track || { voice: selectedVoice, language: selectedLanguage, speakingRate }),
+            description: generatedText
+          }
+        };
+        saveAnalysis(newAnalysis);
+        return newAnalysis;
+      });
 
-      if (true) {
-        setAnalysis((prev) => {
-          if (!prev) return null;
-          const newAnalysis = {
-            ...prev,
-            audio_track: {
-              ...(prev.audio_track || { voice: selectedVoice, language: selectedLanguage, speakingRate }),
-              description: generatedText
-            }
-          };
-          saveAnalysis(newAnalysis);
-          return newAnalysis;
-        });
-
-        setIsSummaryTextLoading(false);
-        return generatedText;
-      }
+      setIsSummaryTextLoading(false);
+      return generatedText;
     } catch (err: unknown) {
       setSummaryAudioError(err instanceof Error ? err.message : 'An unexpected error occurred.');
       setIsSummaryTextLoading(false);
       return null;
     }
-    return null;
   }, [analysis, audioSummaryPrompt, summaryInstructions, videoDurationSeconds, selectedVoice, speakingRate, wordsPerMinute, maxSyncOffset, selectedLanguage, selectedModel]);
 
 
@@ -373,39 +321,27 @@ export default function Home() {
     setIsSummaryAudioLoading(true);
     setSummaryAudioError(null);
     try {
-      const { blob, characters, estimatedCost } = await generateSpeechApi(textToSpeak, selectedVoice, selectedLanguage, speakingRate);
-      setSessionCostData(prev => {
-        const updated = {
+      const blob = await generateSpeechApi(textToSpeak, selectedVoice, selectedLanguage, speakingRate);
+      saveAudio(blob);
+      const url = URL.createObjectURL(blob);
+      setSummaryAudioUrl(url);
+      setAnalysis(prev => {
+        if (!prev) return null;
+        const newAnalysis = {
           ...prev,
-          ttsCharacters: prev.ttsCharacters + characters,
-          totalEstimatedCost: prev.totalEstimatedCost + estimatedCost,
-          ttsRuns: prev.ttsRuns + 1
+          audio_track: {
+            ...prev.audio_track,
+            description: textToSpeak,
+            voice: selectedVoice,
+            language: selectedLanguage,
+            speakingRate,
+            wordsPerMinute,
+            maxSyncOffset,
+          }
         };
-        localStorage.setItem("sessionCostData", JSON.stringify(updated));
-        return updated;
+        saveAnalysis(newAnalysis);
+        return newAnalysis;
       });
-      if (true) {
-        saveAudio(blob);
-        const url = URL.createObjectURL(blob);
-        setSummaryAudioUrl(url);
-        setAnalysis(prev => {
-          if (!prev) return null;
-          const newAnalysis = {
-            ...prev,
-            audio_track: {
-              ...prev.audio_track,
-              description: textToSpeak,
-              voice: selectedVoice,
-              language: selectedLanguage,
-              speakingRate,
-              wordsPerMinute,
-              maxSyncOffset,
-            }
-          };
-          saveAnalysis(newAnalysis);
-          return newAnalysis;
-        });
-      }
     } catch (err: unknown) {
       setSummaryAudioError(err instanceof Error ? err.message : 'An unexpected error occurred.');
     } finally {
@@ -461,14 +397,6 @@ export default function Home() {
       if (lastAudio) {
         const url = URL.createObjectURL(lastAudio);
         setSummaryAudioUrl(url);
-      }
-      const savedUsage = localStorage.getItem("sessionCostData");
-      if (savedUsage) {
-        try {
-          setSessionCostData(JSON.parse(savedUsage));
-        } catch (e) {
-          console.error("Failed to parse sessionCostData from localStorage", e);
-        }
       }
     };
     loadLastSession();
@@ -678,12 +606,6 @@ export default function Home() {
     setActiveScene(null);
     setError(null);
 
-    const resetSessionCost: SessionCostData = {
-      ...INITIAL_SESSION_COSTData
-    };
-    setSessionCostData(resetSessionCost);
-    localStorage.setItem("sessionCostData", JSON.stringify(resetSessionCost));
-
     const formData = new FormData();
     if (fileToAnalyze) formData.append("file", fileToAnalyze);
     if (youtubeUrlToAnalyze) formData.append("youtubeUrl", youtubeUrlToAnalyze);
@@ -693,28 +615,10 @@ export default function Home() {
     abortControllerRef.current = new AbortController();
 
     try {
-      const response = await analyzeVideoApi(file, youtubeUrl, prompt, selectedModel, abortControllerRef.current.signal) as { analysis: Analysis, usageMetadata: UsageMetadata, estimatedCost: number };
+      const response = await analyzeVideoApi(file, youtubeUrl, prompt, selectedModel, abortControllerRef.current.signal) as { analysis: Analysis };
       const newAnalysis = response.analysis;
-      if (response.usageMetadata) {
-        setSessionCostData(prev => {
-          const updated = {
-            ...prev,
-            totalPromptTokens: prev.totalPromptTokens + (response.usageMetadata.promptTokenCount || 0),
-            totalCandidatesTokens: prev.totalCandidatesTokens + (response.usageMetadata.candidatesTokenCount || 0),
-            totalCachedTokens: prev.totalCachedTokens + (response.usageMetadata.cachedContentTokenCount || 0),
-            totalThoughtsTokens: prev.totalThoughtsTokens + (response.usageMetadata.thoughtsTokenCount || 0),
-            totalEstimatedCost: prev.totalEstimatedCost + (response.estimatedCost || 0),
-            geminiRuns: prev.geminiRuns + 1
-          };
-          localStorage.setItem("sessionCostData", JSON.stringify(updated));
-          return updated;
-        });
-      }
-
-      if (true) {
-        setAnalysis(newAnalysis);
-        saveAnalysis(newAnalysis);
-      }
+      setAnalysis(newAnalysis);
+      saveAnalysis(newAnalysis);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
 
@@ -754,24 +658,12 @@ export default function Home() {
     setIsAudioLoading(sceneIndex);
     setPlayingScene(null);
     try {
-      const { blob, characters, estimatedCost } = await generateSpeechApi(text, selectedVoice, selectedLanguage, speakingRate);
-      setSessionCostData(prev => {
-        const updated = {
-          ...prev,
-          ttsCharacters: prev.ttsCharacters + characters,
-          totalEstimatedCost: prev.totalEstimatedCost + estimatedCost,
-          ttsRuns: prev.ttsRuns + 1
-        };
-        localStorage.setItem("sessionCostData", JSON.stringify(updated));
-        return updated;
-      });
-      if (true) {
-        const url = URL.createObjectURL(blob);
-        audioRef.current = new Audio(url);
-        audioRef.current.play();
-        audioRef.current.onended = () => { setPlayingScene(null); };
-        setPlayingScene(sceneIndex);
-      }
+      const blob = await generateSpeechApi(text, selectedVoice, selectedLanguage, speakingRate);
+      const url = URL.createObjectURL(blob);
+      audioRef.current = new Audio(url);
+      audioRef.current.play();
+      audioRef.current.onended = () => { setPlayingScene(null); };
+      setPlayingScene(sceneIndex);
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError({ message: err.message || 'An unexpected error occurred.', details: err.stack });
@@ -1437,11 +1329,7 @@ export default function Home() {
                     <div className="flex justify-between mb-1">
                       <span>Model:</span>
                       <span className="font-medium text-[var(--foreground)]">
-                        {{
-                          'gemini-3.1-pro-preview': 'Gemini 3.1 Pro Preview',
-                          'gemini-3.8-flash': 'Gemini 3.8 Flash',
-                          'gemini-3.5-flash': 'Gemini 3.5 Flash',
-                        }[selectedModel] || selectedModel}
+                        {MODEL_LABELS[selectedModel] || selectedModel}
                       </span>
                     </div>
 
@@ -1614,7 +1502,6 @@ export default function Home() {
           wordsPerMinute,
           maxSyncOffset,
         }}
-        sessionCostData={sessionCostData}
         voices={VOICES}
         defaultPrompt={DEFAULT_PROMPT}
         defaultAudioSummaryPrompt={DEFAULT_AUDIO_SUMMARY_PROMPT}

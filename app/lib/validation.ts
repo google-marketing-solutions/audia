@@ -42,7 +42,7 @@ const YOUTUBE_HOSTS = new Set([
 /** Vertex AI locations look like `global`, `us-central1` or `europe-west4`. */
 const VERTEX_LOCATION_PATTERN = /^(global|[a-z]+-[a-z]+[0-9]+)$/;
 
-/** Default Vertex AI location, required by preview models such as Gemini 3.1 Pro Preview. */
+/** Default Vertex AI location used for Gemini models. */
 const DEFAULT_VERTEX_LOCATION = 'global';
 
 /**

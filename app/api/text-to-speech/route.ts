@@ -17,7 +17,6 @@
 
 import {TextToSpeechClient} from '@google-cloud/text-to-speech';
 import {NextRequest, NextResponse} from 'next/server';
-import {calculateTTSCost} from '@/app/lib/server/pricing';
 import {DEFAULT_LANGUAGE, DEFAULT_SPEAKING_RATE, DEFAULT_VOICE} from '@/app/lib/constants';
 import {isSupportedLanguage, isSupportedVoice, toClientErrorDetails} from '@/app/lib/validation';
 
@@ -75,16 +74,11 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
       audioBuffer = Buffer.from(audioContent);
     }
 
-    const textCharCount = text.length;
-    const estimatedCost = calculateTTSCost(text);
-
     return new NextResponse(new Blob([new Uint8Array(audioBuffer)]), {
       status: 200,
       headers: {
         'Content-Type': 'audio/wav',
         'Content-Length': audioBuffer.length.toString(),
-        'X-TTS-Characters': textCharCount.toString(),
-        'X-TTS-Estimated-Cost': estimatedCost.toString()
       },
     });
 

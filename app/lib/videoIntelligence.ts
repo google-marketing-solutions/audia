@@ -53,16 +53,7 @@ export async function analyzeVideoBuffer(
   const destinationPath = `${UPLOAD_FOLDER}/${randomUUID()}.mp4`;
   const gcsDestination = `gs://${bucketName}/${destinationPath}`;
 
-  console.log(`Checking if bucket ${bucketName} exists...`);
   const bucket = storage.bucket(bucketName);
-  const [exists] = await bucket.exists();
-  if (!exists) {
-    console.error(`Bucket ${bucketName} does not exist. Failing gracefully.`);
-    throw new Error(
-      `Configured GCS bucket gs://${bucketName} does not exist. Please create it or configure a valid bucket.`
-    );
-  }
-
   const uploadedFile = bucket.file(destinationPath);
   try {
     console.log(`Uploading to GCS ${gcsDestination}...`);

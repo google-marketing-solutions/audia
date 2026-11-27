@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-import {calculateGeminiCost} from '@/app/lib/server/pricing';
 import {GoogleGenAI, MediaResolution, Type} from '@google/genai';
 import {NextRequest, NextResponse} from 'next/server';
 import {analyzeVideoBuffer, flattenVideoAnnotations, enhanceVideoAnalysis} from '@/app/lib/videoIntelligence';
@@ -205,9 +204,7 @@ ${prompt}
         },
       });
 
-      console.log('Gemini API call successful. Usage:', response.usageMetadata);
-
-      const estimatedCost = calculateGeminiCost(response);
+      console.log('Gemini API call successful.');
 
       let parsedAnalysis;
       try {
@@ -218,8 +215,6 @@ ${prompt}
 
       return NextResponse.json({
         analysis: parsedAnalysis,
-        usageMetadata: response.usageMetadata,
-        estimatedCost,
       });
     } catch (error) {
       return NextResponse.json(

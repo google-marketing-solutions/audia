@@ -17,7 +17,9 @@
 # configures Cloud Build and runtime service accounts, and creates the upload bucket with
 # least-privilege access and a short retention lifecycle.
 
-set -e
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # --- Configuration ---
 if [[ -f configuration.env ]]; then
@@ -27,22 +29,22 @@ if [[ -f configuration.env ]]; then
   set +a
 fi
 
-if [[ -z "$SERVICE_NAME" ]]; then
+if [[ -z "${SERVICE_NAME:-}" ]]; then
   echo "Error: Please set your SERVICE_NAME in configuration.env"
   exit 1
 fi
 
-if [[ -z "$GCP_PROJECT_ID" ]]; then
+if [[ -z "${GCP_PROJECT_ID:-}" ]]; then
   echo "Error: Please set your GCP_PROJECT_ID in configuration.env"
   exit 1
 fi
 
-if [[ -z "$GCS_BUCKET_NAME" ]]; then
+if [[ -z "${GCS_BUCKET_NAME:-}" ]]; then
   echo "Error: Please set your GCS_BUCKET_NAME in configuration.env"
   exit 1
 fi
 
-if [[ -z "$CLOUD_RUN_REGION" ]]; then
+if [[ -z "${CLOUD_RUN_REGION:-}" ]]; then
   echo "Error: Please set your CLOUD_RUN_REGION in configuration.env"
   exit 1
 fi

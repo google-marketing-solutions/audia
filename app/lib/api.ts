@@ -15,8 +15,6 @@
  * limitations under the License.
  */
 
-import type {PricingConfig} from './server/pricing';
-
 /**
  * API error payload returned by backend endpoints.
  */
@@ -30,15 +28,6 @@ export interface ApiError {
  */
 export interface AnalyzeVideoResponse {
   analysis: unknown;
-  usageMetadata?: {
-    promptTokenCount?: number;
-    candidatesTokenCount?: number;
-    totalTokenCount?: number;
-    cachedContentTokenCount?: number;
-    toolUsePromptTokenCount?: number;
-    thoughtsTokenCount?: number;
-  };
-  estimatedCost?: number;
 }
 
 /**
@@ -55,7 +44,7 @@ export async function generateSpeechApi(
   voice: string,
   language: string,
   speakingRate: number
-): Promise<{ blob: Blob, characters: number, estimatedCost: number }> {
+): Promise<Blob> {
   const response = await fetch('/api/text-to-speech', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -67,14 +56,8 @@ export async function generateSpeechApi(
     throw { message: errorData.error || 'Error generating audio.', details: errorData.details } as ApiError;
   }
 
-  const characters = Number(response.headers.get('X-TTS-Characters') || '0');
-  const estimatedCost = Number(response.headers.get('X-TTS-Estimated-Cost') || '0');
-  const blob = await response.blob();
-
-  return { blob, characters, estimatedCost };
+  return response.blob();
 }
-
-
 
 /**
  * Calls the /api/analyze route.
@@ -84,7 +67,7 @@ export async function generateSpeechApi(
  * @param prompt - The instruction prompt for the analysis.
  * @param model - The identifier of the AI model to use.
  * @param signal - Optional AbortSignal to cancel the fetch request.
- * @return A promise that resolves to an object containing the parsed analysis and usage metadata.
+ * @return A promise that resolves to an object containing the parsed analysis.
  */
 export async function analyzeVideoApi(
   file: File | null,
@@ -113,25 +96,5 @@ export async function analyzeVideoApi(
   const data = await response.json();
   return {
     analysis: typeof data.analysis === 'string' ? JSON.parse(data.analysis) : data.analysis,
-    usageMetadata: data.usageMetadata,
-    estimatedCost: data.estimatedCost
   };
-}
-
-/**
- * Fetches the backend pricing configuration.
- *
- * @return A promise resolving to the pricing config JSON object.
- */
-export async function getPricingApi(): Promise<PricingConfig> {
-  const response = await fetch("/api/pricing", {
-    method: "GET",
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json();
-    throw { message: errorData.error || "Failed to fetch pricing config.", details: errorData.details } as ApiError;
-  }
-
-  return response.json();
 }
