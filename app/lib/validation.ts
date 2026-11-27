@@ -27,7 +27,9 @@ import {LANGUAGES, SUPPORTED_MODELS, VOICES, type ModelType} from './constants';
 
 /**
  * Maximum accepted upload size. Cloud Run rejects HTTP/1 request bodies above 32 MiB, so larger
- * files would fail in a deployed service anyway.
+ * files would fail in a deployed service anyway. PROXY_MAX_BODY_BYTES in next.config.ts has to
+ * cover this size plus the form overhead, otherwise uploads are truncated before they reach the
+ * API routes.
  */
 export const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 
