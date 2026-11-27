@@ -18,9 +18,9 @@ FROM node:22-slim
 # Create and change to the app directory.
 WORKDIR /usr/src/app
 
-# Use the latest npm, which only runs dependency install scripts that the "allowScripts" setting
-# in package.json allows.
-RUN npm install -g npm@latest
+# Use npm 12, which only runs dependency install scripts that the "allowScripts" setting
+# in package.json allows. The major version is pinned so that a build does not pick up a new one.
+RUN npm install -g npm@12
 
 # Copy application dependency manifests to the container image.
 # Copying them separately prevents re-running the install on every code change.
