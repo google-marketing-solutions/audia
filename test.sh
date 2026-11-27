@@ -13,7 +13,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-echo "Testing /api/analyze route with test_data/test.mp4..."
+# The video to upload is the optional first argument. The default, test_data/test.mp4, is
+# git-ignored and has to be provided locally.
+VIDEO="${1:-test_data/test.mp4}"
+
+if [ ! -f "$VIDEO" ]; then
+  echo "Error: Video file '$VIDEO' not found."
+  echo "Pass an MP4 video as the first argument (bash test.sh path/to/video.mp4) or save one as"
+  echo "test_data/test.mp4, which is git-ignored and therefore not part of the repository."
+  exit 1
+fi
+
+echo "Testing /api/analyze route with $VIDEO..."
 echo "Please make sure your Next.js server is running on http://localhost:3000 in another terminal."
 echo "This endpoint runs the full pipeline: Video Intelligence -> Enhance -> Gemini Assembly"
 
@@ -22,7 +33,7 @@ PROMPT="Analyze this video and identify distinct scenes. For each scene, describ
 MODEL="gemini-4-hydrogen"
 
 curl -s -X POST http://localhost:3000/api/analyze \
-  -F "file=@test_data/test.mp4;type=video/mp4" \
+  -F "file=@\"${VIDEO}\";type=video/mp4" \
   -F "prompt=$PROMPT" \
   -F "model=$MODEL" \
   -o analyze_result_tmp.json
