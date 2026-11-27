@@ -613,10 +613,14 @@ export default function Home() {
   const handleAnalyzeVideo = async (fileToAnalyze: File | null, youtubeUrlToAnalyze?: string) => {
     setIsLoading(true);
     setAnalysis(null);
+    if (summaryAudioUrl) URL.revokeObjectURL(summaryAudioUrl);
     setSummaryAudioUrl(null);
     setSummaryAudioError(null);
     setActiveScene(null);
     setError(null);
+    // The new analysis replaces the stored one and its audio, as picking another file does.
+    clearAnalysis();
+    clearAudio();
 
     const formData = new FormData();
     if (fileToAnalyze) formData.append("file", fileToAnalyze);
