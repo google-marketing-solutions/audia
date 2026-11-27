@@ -181,8 +181,6 @@ export default function Home() {
   const isSeeking = useRef(false);
   const seekTimeout = useRef<NodeJS.Timeout | null>(null);
 
-  const [summaryAudioDuration] = useState<number | null>(null);
-
   const [summaryAudioUrl, setSummaryAudioUrl] = useState<string | null>(null);
   const [isSummaryAudioLoading, setIsSummaryAudioLoading] = useState(false);
   const [isSummaryTextLoading, setIsSummaryTextLoading] = useState(false);
@@ -1135,11 +1133,6 @@ export default function Home() {
                         <Volume2 className="text-[var(--primary)]" size={20} />
                         Audio Summary
                       </h3>
-                      {summaryAudioDuration !== null && (
-                        <span className="text-xs text-[var(--text-secondary)] ml-7">
-                          Duration: {summaryAudioDuration.toFixed(1)}s
-                        </span>
-                      )}
                     </div>
                     {summaryAudioUrl && (
                       <a
