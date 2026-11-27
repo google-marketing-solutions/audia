@@ -47,6 +47,12 @@ const VERTEX_LOCATION_PATTERN = /^(global|[a-z]+-[a-z]+[0-9]+)$/;
 /** Default Vertex AI location used for Gemini models. */
 const DEFAULT_VERTEX_LOCATION = 'global';
 
+/** Slowest speaking rate Cloud Text-to-Speech accepts. */
+const MIN_SPEAKING_RATE = 0.25;
+
+/** Fastest speaking rate Cloud Text-to-Speech accepts. */
+const MAX_SPEAKING_RATE = 2.0;
+
 /**
  * Checks that a value is one of the supported Gemini models.
  *
@@ -75,6 +81,17 @@ export function isSupportedVoice(value: unknown): value is string {
  */
 export function isSupportedLanguage(value: unknown): value is string {
   return typeof value === 'string' && LANGUAGES.some(language => language.code === value);
+}
+
+/**
+ * Checks that a value is a speaking rate Cloud Text-to-Speech accepts. The API rejects any
+ * rate outside this range.
+ *
+ * @param value - The untrusted speaking rate.
+ * @return True if the value is a number within the accepted range.
+ */
+export function isSupportedSpeakingRate(value: unknown): value is number {
+  return typeof value === 'number' && value >= MIN_SPEAKING_RATE && value <= MAX_SPEAKING_RATE;
 }
 
 /**

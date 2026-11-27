@@ -18,7 +18,12 @@
 import {TextToSpeechClient} from '@google-cloud/text-to-speech';
 import {NextRequest, NextResponse} from 'next/server';
 import {DEFAULT_LANGUAGE, DEFAULT_SPEAKING_RATE, DEFAULT_VOICE} from '@/app/lib/constants';
-import {isSupportedLanguage, isSupportedVoice, toClientErrorDetails} from '@/app/lib/validation';
+import {
+  isSupportedLanguage,
+  isSupportedSpeakingRate,
+  isSupportedVoice,
+  toClientErrorDetails,
+} from '@/app/lib/validation';
 
 const client = new TextToSpeechClient();
 
@@ -39,7 +44,7 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
     const text: unknown = body.text;
     const voiceName: unknown = body.voice || DEFAULT_VOICE; // e.g., "Algenib"
     const language: unknown = body.language || DEFAULT_LANGUAGE;
-    const speakingRate: number = Number(body.speakingRate) || DEFAULT_SPEAKING_RATE;
+    const speakingRate: unknown = body.speakingRate ?? DEFAULT_SPEAKING_RATE;
 
     if (typeof text !== 'string' || !text) {
       return NextResponse.json({ error: 'Text is required.' }, { status: 400 });
@@ -49,6 +54,9 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
     }
     if (!isSupportedLanguage(language)) {
       return NextResponse.json({ error: 'Unsupported language.' }, { status: 400 });
+    }
+    if (!isSupportedSpeakingRate(speakingRate)) {
+      return NextResponse.json({ error: 'Unsupported speaking rate.' }, { status: 400 });
     }
 
     const request = {
