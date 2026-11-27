@@ -101,7 +101,8 @@ if [[ -n "$PROJECT_INVOKERS" ]]; then
   echo "Warning: these principals hold 'roles/run.invoker' on the whole project:"
   echo "$PROJECT_INVOKERS" | sed 's/^/     /'
   echo "     IAP still blocks them at the ingress, but the role should be scoped to the"
-  echo "     services that actually need it. This project is shared, so review before removing."
+  echo "     services that actually need it. Other services in the project may rely on"
+  echo "     the role, so review before removing."
 fi
 
 echo "Access configuration complete."
