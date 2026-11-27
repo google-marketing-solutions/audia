@@ -72,10 +72,10 @@ export async function analyzeVideoBuffer(
       ] as unknown as protos.google.cloud.videointelligence.v1.Feature[],
       videoContext: {
         speechTranscriptionConfig: {
-          languageCode, // Providing this acts as a hint when auto-identification is enabled
+          // Video Intelligence transcribes English (US) only and does not identify the language:
+          // https://docs.cloud.google.com/video-intelligence/docs/feature-speech-transcription
+          languageCode,
           enableAutomaticPunctuation: true,
-          enableAutomaticLanguageIdentification: true,
-          enableWordTimeOffsets: true,
         },
       },
     };
