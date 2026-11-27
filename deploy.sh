@@ -88,5 +88,5 @@ gcloud run deploy "$SERVICE_NAME" \
   --no-allow-unauthenticated \
   --iap
 
-# Grant the configured members access now that the IAP resource exists
+# Grant the deploying principal access now that the IAP resource exists
 bash ./grant_access.sh
