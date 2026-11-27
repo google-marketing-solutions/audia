@@ -31,8 +31,29 @@ import {
 /** Allowance for multipart boundaries and the text fields sent alongside the video. */
 const FORM_OVERHEAD_BYTES = 1024 * 1024;
 
+/** Status of a request whose client disconnected before the response was ready. */
+const CLIENT_CLOSED_REQUEST = 499;
+
+/**
+ * Builds the response for a request whose client has disconnected. Nobody receives it; it keeps
+ * the stopped analysis from being logged and answered as a server error.
+ *
+ * @return An empty response.
+ */
+function clientClosedResponse() {
+  console.log('Client disconnected, analysis stopped.');
+  return new NextResponse(null, { status: CLIENT_CLOSED_REQUEST });
+}
+
 /**
  * Handles POST requests to analyze a video or YouTube URL using the Google GenAI SDK.
+ *
+ * The analysis stops when the server learns that the client has disconnected: no further stage
+ * is started, a running Video Intelligence annotation is cancelled and a running Gemini request
+ * is abandoned. The server learns of a disconnect when it is reached directly, as with
+ * run_local.sh. Cloud Run does not pass client disconnects on to the container for HTTP/1.1
+ * requests, so the service deployed by deploy.sh is expected to run an analysis to the end:
+ * https://docs.cloud.google.com/run/docs/troubleshooting#client-disconnect
  *
  * @param req - The incoming NextRequest containing the form data.
  * @return A NextResponse containing the parsed analysis.
@@ -95,11 +116,11 @@ export async function analyzeVideoHandler(req: NextRequest) {
         const videoBuffer = Buffer.from(bytes);
 
         console.log('Running Video Intelligence API...');
-        const operationResult = await analyzeVideoBuffer(videoBuffer, 'en-US');
+        const operationResult = await analyzeVideoBuffer(videoBuffer, 'en-US', req.signal);
         const flattenedEvents = flattenVideoAnnotations(operationResult.annotationResults || []);
 
         console.log('Enhancing video analysis...');
-        const enhancedEvents = await enhanceVideoAnalysis(flattenedEvents, model);
+        const enhancedEvents = await enhanceVideoAnalysis(flattenedEvents, model, undefined, req.signal);
         const eventsJsonText = JSON.stringify(enhancedEvents, null, 2);
 
         const finalPrompt = `
@@ -117,6 +138,7 @@ ${prompt}
         contents = [{ role: 'user', parts: [{ text: finalPrompt }] }];
         console.log('File processed successfully with Video Intelligence pipeline.');
       } catch (error) {
+        if (req.signal.aborted) return clientClosedResponse();
         return NextResponse.json(
           {
             error: 'Error processing uploaded file.',
@@ -150,10 +172,13 @@ ${prompt}
         location: getVertexLocation(),
       });
 
+      // The SDK only reacts to a signal that aborts later, not to one that has already aborted.
+      req.signal.throwIfAborted();
       const response = await ai.models.generateContent({
         model,
         contents,
         config: {
+          abortSignal: req.signal,
           thinkingConfig: { includeThoughts: false },
           mediaResolution: MediaResolution.MEDIA_RESOLUTION_LOW,
           responseMimeType: 'application/json',
@@ -217,6 +242,7 @@ ${prompt}
         analysis: parsedAnalysis,
       });
     } catch (error) {
+      if (req.signal.aborted) return clientClosedResponse();
       return NextResponse.json(
         {
           error: 'Error during Gemini API call.',
@@ -226,6 +252,7 @@ ${prompt}
       );
     }
   } catch (error) {
+    if (req.signal.aborted) return clientClosedResponse();
     return NextResponse.json(
       {
         error: 'An unexpected error occurred.',

@@ -31,15 +31,67 @@ const storage = new Storage();
 /** Folder in the bucket that holds videos while they are being annotated. */
 const UPLOAD_FOLDER = 'video-intelligence';
 
+/** The parts of a long-running operation of the Video Intelligence client that are used here. */
+interface LongRunningOperation<T> {
+  promise(): Promise<[T, ...unknown[]]>;
+  cancel(): Promise<unknown>;
+  removeAllListeners(event: string): unknown;
+}
+
+/**
+ * Waits for the result of a long-running operation.
+ *
+ * If the signal aborts first, the wait ends at once with the abort reason and the operation is
+ * cancelled, so that the service does not keep annotating a video nobody is waiting for.
+ *
+ * @param operation - The running operation.
+ * @param signal - The signal that aborts the wait.
+ * @return The result of the completed operation.
+ * @throws The abort reason if the signal aborts, otherwise the error of a failed operation.
+ */
+async function waitForOperation<T>(
+  operation: LongRunningOperation<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  let onAbort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal?.reason);
+  });
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    signal?.throwIfAborted();
+    const [result] = await Promise.race([operation.promise(), aborted]);
+    return result;
+  } catch (error) {
+    if (signal?.aborted) {
+      // The client polls an operation only as long as something listens for its completion.
+      operation.removeAllListeners('complete');
+      try {
+        // The service cancels on a best-effort basis.
+        await operation.cancel();
+      } catch (cancelError) {
+        console.warn('Failed to cancel the Video Intelligence operation', cancelError);
+      }
+    }
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * Uploads a video buffer to Cloud Storage and runs Video Intelligence annotations.
  *
- * The uploaded object is always deleted again, even if the annotation fails. The bucket
- * lifecycle rule created by setup.sh acts as a backstop if the process is killed.
+ * The uploaded object is always deleted again, even if the annotation fails or is aborted. The
+ * bucket lifecycle rule created by setup.sh acts as a backstop if the process is killed.
+ *
+ * When the optional signal aborts, for example because the client has disconnected, no further
+ * step is started, a running annotation is cancelled and the abort reason is thrown.
  */
 export async function analyzeVideoBuffer(
   fileBuffer: Buffer,
-  languageCode = 'en-US'
+  languageCode = 'en-US',
+  signal?: AbortSignal
 ) {
   // We upload to GCS because Video Intelligence API has a 50MB limit for base64 inline content
   const bucketName = process.env.GCS_BUCKET_NAME;
@@ -48,6 +100,7 @@ export async function analyzeVideoBuffer(
       'GCS_BUCKET_NAME is not configured. Please set GCS_BUCKET_NAME in configuration.env or environment variables.'
     );
   }
+  signal?.throwIfAborted();
   const destinationPath = `${UPLOAD_FOLDER}/${randomUUID()}.mp4`;
   const gcsDestination = `gs://${bucketName}/${destinationPath}`;
 
@@ -56,6 +109,7 @@ export async function analyzeVideoBuffer(
   try {
     console.log(`Uploading to GCS ${gcsDestination}...`);
     await uploadedFile.save(fileBuffer, { resumable: false });
+    signal?.throwIfAborted();
 
     console.log(`Calling Video Intelligence API for ${gcsDestination}...`);
     const request = {
@@ -85,7 +139,7 @@ export async function analyzeVideoBuffer(
     console.log(
       'Waiting for operation to complete (this may take a few minutes)...'
     );
-    const [operationResult] = await operation.promise();
+    const operationResult = await waitForOperation(operation, signal);
 
     const rawResults: IVideoAnnotationResults[] =
       operationResult.annotationResults || [];
@@ -340,12 +394,15 @@ Here are the events:
  * Enhances the flattened video analysis using Gemini.
  * It corrects typos and misclassifications but preserves timestamps and types.
  *
- * The Vertex AI location is read from the validated server configuration only.
+ * The Vertex AI location is read from the validated server configuration only. When the optional
+ * signal aborts, for example because the client has disconnected, the request to Gemini is
+ * abandoned and an error is thrown.
  */
 export async function enhanceVideoAnalysis(
   events: FlattenedEvent[],
   model: string,
-  promptTemplate: string = DEFAULT_PROMPT_TEMPLATE
+  promptTemplate: string = DEFAULT_PROMPT_TEMPLATE,
+  signal?: AbortSignal
 ): Promise<FlattenedEvent[]> {
   const project = process.env.GCP_PROJECT_ID;
   if (!project || project === 'undefined') {
@@ -363,10 +420,13 @@ export async function enhanceVideoAnalysis(
   const eventsJson = JSON.stringify(events, null, 2);
   const prompt = promptTemplate.replace('{{EVENTS_JSON}}', eventsJson);
 
+  // The SDK only reacts to a signal that aborts later, not to one that has already aborted.
+  signal?.throwIfAborted();
   const response = await aiClient.models.generateContent({
     model,
     contents: prompt,
     config: {
+      abortSignal: signal,
       thinkingConfig: { includeThoughts: false },
       responseMimeType: 'application/json',
       responseSchema: {
