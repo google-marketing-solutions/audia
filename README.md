@@ -58,6 +58,8 @@ The deployment script:
 - Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`.
 - Creates `GCS_BUCKET_NAME` if needed, with uniform bucket-level access, public access prevention, and a lifecycle rule that deletes leftover objects under `video-intelligence/` after one day (existing bucket lifecycle rules are left unchanged). Uploaded videos are deleted right after analysis.
 
+**Projects outside an organization:** if the project is not inside a Google Cloud organization, the `gcloud run deploy --iap` call in `deploy.sh` warns that IAP may require initial setup via the Cloud Console. In that case, use the Cloud Run UI to enable IAP for the first time in the project (see the [Cloud Run documentation](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run#custom-oauth-client)).
+
 **Granting access to other people:** `deploy.sh` grants IAP access only to the deploying principal. To let further principals open the app, run the following command with the values from `configuration.env` and a principal such as `user:jane@example.com` or `group:team@example.com` as `<MEMBER>`:
 
 ```bash
