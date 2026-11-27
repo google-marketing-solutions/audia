@@ -58,6 +58,18 @@ The deployment script:
 - Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`.
 - Creates `GCS_BUCKET_NAME` if needed, with uniform bucket-level access, public access prevention, and a lifecycle rule that deletes leftover objects under `video-intelligence/` after one day (existing bucket lifecycle rules are left unchanged). Uploaded videos are deleted right after analysis.
 
+**Granting access to other people:** `deploy.sh` grants IAP access only to the deploying principal. To let further principals open the app, run the following command with the values from `configuration.env` and a principal such as `user:jane@example.com` or `group:team@example.com` as `<MEMBER>`:
+
+```bash
+gcloud iap web add-iam-policy-binding \
+  --resource-type=cloud-run \
+  --service=<SERVICE_NAME> \
+  --region=<CLOUD_RUN_REGION> \
+  --project=<GCP_PROJECT_ID> \
+  --member=<MEMBER> \
+  --role=roles/iap.httpsResourceAccessor
+```
+
 **Upgrading an existing deployment:** earlier internal versions granted `Storage Object Admin` on the whole project. `setup.sh` prints the command to remove that binding if it still exists.
 
 ## Security
