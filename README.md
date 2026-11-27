@@ -2,43 +2,71 @@
 
 Audia is a web application prototype that uses AI to generate audio descriptions for videos, enhancing accessibility for visually impaired users. It leverages Google's Gemini models to analyze video content and generate descriptive text, which is then converted to speech using advanced Text-to-Speech (TTS) models.
 
-> **Note:** This solution uses AI to edit or generate assets for your ads. Whether your content requires labeling depends on the nature of your assets, where your ads serve, and specific legal obligations that apply to you. In some circumstances Google may automatically apply a label. Please consult with your legal team to determine if/when a label is required for your ads. You can add labels in Google's Ads products using the [AI label setting](https://support.google.com/google-ads/answer/17140115).
-
 ## European Accessibility Act (EAA)
 
-This solution can assist organizations in complying with the [European Accessibility Act (EAA)](https://eur-lex.europa.eu/eli/dir/2019/882/oj). The EAA requires certain products and services, including audiovisual media services, to be accessible to persons with disabilities. By automatically generating audio descriptions, this tool helps meet the requirement for making video content perceivable to users who are blind or have low vision.
+This solution can assist organizations in complying with the [European Accessibility Act (EAA)](https://eur-lex.europa.eu/eli/dir/2019/882/oj). The EAA requires certain products and services, including audiovisual media services, to be accessible to persons with disabilities. By automatically generating audio descriptions, this tool helps meet the requirement for making video content perceivable to visually impaired users.
 
-# Getting Started
+## Getting Started
 
-Copy `configuration.env.template` to `configuration.env` and configure your `GCP_PROJECT_ID`, `GCS_BUCKET_NAME`, regional settings, and the `IAP_MEMBERS` who may use the deployed app.
+### Prerequisites
 
-## Run locally
-Run the server locally
+- **Node.js >= 22** and **npm >= 11** (required to enforce `allowScripts` in `package.json`)
+- **[Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install)**
+- A billing-enabled **Google Cloud project**
+
+### Configuration
+
+Copy `configuration.env.template` to `configuration.env` and fill in your settings:
+
+- `GCP_PROJECT_ID`: Your Google Cloud project ID.
+- `GCS_BUCKET_NAME`: Cloud Storage bucket used to temporarily stage uploaded videos during analysis.
+- `REGION`: Vertex AI endpoint location (`global` by default, or a region such as `us-central1` or `europe-west4`).
+- `CLOUD_RUN_REGION`: Region for Cloud Run, Artifact Registry, and `GCS_BUCKET_NAME` (for example `us-central1`).
+- `SERVICE_NAME`: Name for the Cloud Run service, Artifact Registry repository, and runtime service account (6–30 lowercase letters, digits, or hyphens, starting with a letter).
+
+### Run locally
+
+1. Authenticate with Google Cloud, set Application Default Credentials (ADC), and provision the required APIs and upload bucket:
+
+   ```bash
+   gcloud auth login
+   gcloud auth application-default login
+   gcloud auth application-default set-quota-project <GCP_PROJECT_ID>
+   bash setup.sh
+   ```
+
+2. Install dependencies and start the development server:
+
+   ```bash
+   npm ci
+   bash run_local.sh
+   ```
+
+3. Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+### Deploy
 
 ```bash
-bash run_local.sh
-```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-## Deploy
-
-```sh
 bash deploy.sh
 ```
 
 The deployment script:
 
-- Builds the container image in Cloud Build and pushes it to a dedicated regional Artifact Registry repository, with write access scoped to that repository for the project's default Cloud Build service account.
-- Deploys to Cloud Run with `--no-allow-unauthenticated` behind Identity-Aware Proxy (IAP), grants `roles/run.invoker` to the IAP service agent, and grants IAP access only to the deploying user and the principals listed in `IAP_MEMBERS` (`allUsers` and `allAuthenticatedUsers` are rejected).
+- Runs local pre-flight checks (`npm ci`, `npm run lint`, and `npm run build`) before submitting the build.
+- Enables required Google Cloud APIs, builds the container image in Cloud Build, and pushes it to a dedicated regional Artifact Registry repository, with write access scoped to that repository for the project's default Cloud Build service account.
+- Deploys to Cloud Run with `--no-allow-unauthenticated` behind Identity-Aware Proxy (IAP), grants `roles/run.invoker` to the IAP service agent, and grants IAP access only to the deploying principal.
 - Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`.
-- Creates `GCS_BUCKET_NAME` if needed, with public access prevention and a lifecycle rule that deletes leftover uploads after one day. Uploaded videos are deleted right after analysis.
+- Creates `GCS_BUCKET_NAME` if needed, with uniform bucket-level access, public access prevention, and a lifecycle rule that deletes leftover objects under `video-intelligence/` after one day (existing bucket lifecycle rules are left unchanged). Uploaded videos are deleted right after analysis.
 
-**Upgrading an existing deployment:** earlier versions granted `Storage Object Admin` on the whole project. `setup.sh` prints the command to remove that binding if it still exists.
+**Upgrading an existing deployment:** earlier internal versions granted `Storage Object Admin` on the whole project. `setup.sh` prints the command to remove that binding if it still exists.
 
 ## Security
 
 Use a dedicated Google Cloud project or bucket for this solution, and only upload videos you have the rights to process. See [SECURITY.md](SECURITY.md) for how to report vulnerabilities.
+
+## AI Labeling
+
+> **Note:** This solution uses AI to edit or generate assets for your ads. Whether your content requires labeling depends on the nature of your assets, where your ads serve, and specific legal obligations that apply to you. In some circumstances Google may automatically apply a label. Please consult with your legal team to determine if/when a label is required for your ads. You can add labels in Google's Ads products using the [AI label setting](https://support.google.com/google-ads/answer/17140115).
 
 ## Disclaimer
 

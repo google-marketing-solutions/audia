@@ -1323,7 +1323,7 @@ export default function Home() {
                     Analyzing Video...
                   </h3>
                   <p className="text-[var(--text-secondary)] max-w-xs mb-4">
-                    This might take a minute depending on the video length.
+                    This might take a few minutes depending on the video length.
                   </p>
                   <div className="text-sm text-[var(--text-secondary)] bg-[var(--bg-surface)] p-4 rounded-lg border border-[var(--card-border)] max-w-xs w-full">
                     <div className="flex justify-between mb-1">

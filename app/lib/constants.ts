@@ -66,26 +66,20 @@ CRITICAL ACCESSIBILITY RULES:
 export type ModelType =
   | 'gemini-4-carbon'
   | 'gemini-4-neon'
-  | 'gemini-4-argon'
-  | 'gemini-4-hydrogen'
-  | 'gemini-3.5-flash-lite';
+  | 'gemini-4-hydrogen';
 
 /** All Gemini models the backend accepts. Requests for any other model are rejected. */
 export const SUPPORTED_MODELS: readonly ModelType[] = [
   'gemini-4-carbon',
   'gemini-4-neon',
-  'gemini-4-argon',
   'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite',
 ];
 
 /** Human-readable display labels for each supported Gemini model. */
 export const MODEL_LABELS: Record<ModelType, string> = {
   'gemini-4-carbon': 'Gemini 4 Carbon',
   'gemini-4-neon': 'Gemini 4 Neon',
-  'gemini-4-argon': 'Gemini 4 Argon',
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
-  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
 };
 
 /** Default Gemini model used for analysis and summary generation. */
