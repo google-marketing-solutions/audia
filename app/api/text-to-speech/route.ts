@@ -29,6 +29,18 @@ import {
 const client = new TextToSpeechClient();
 
 /**
+ * Longest text accepted for synthesis, in UTF-8 bytes.
+ *
+ * A text is synthesized in chunks of at most 5,000 bytes, and every chunk is a billed Cloud
+ * Text-to-Speech request. The requests run one after the other within a single HTTP request,
+ * and their uncompressed audio is merged in memory, so the length needs an upper bound. This
+ * one comes to about five requests for ordinary prose and covers the script of a 15-minute
+ * video at the default pace of 200 words per minute in German (3,000 words, about 22,500
+ * bytes), the supported language whose words take the most bytes.
+ */
+const MAX_TEXT_BYTES = 25000;
+
+/**
  * Handles POST requests to synthesize speech from text using the Google Cloud Text-to-Speech API.
  *
  * @param req - The incoming NextRequest containing the JSON body with text and voice params.
@@ -49,6 +61,12 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
 
     if (typeof text !== 'string' || !text) {
       return NextResponse.json({ error: 'Text is required.' }, { status: 400 });
+    }
+    if (Buffer.byteLength(text) > MAX_TEXT_BYTES) {
+      return NextResponse.json(
+        { error: `The text exceeds the maximum length of ${MAX_TEXT_BYTES} bytes.` },
+        { status: 400 }
+      );
     }
     if (!isSupportedVoice(voiceName)) {
       return NextResponse.json({ error: 'Unsupported voice.' }, { status: 400 });
