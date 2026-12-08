@@ -73,6 +73,10 @@ gcloud iap web add-iam-policy-binding \
 
 **Upgrading an existing deployment:** earlier internal versions granted `Storage Object Admin` on the whole project. `setup.sh` prints the command to remove that binding if it still exists.
 
+## Known limitations
+
+Uploaded video files are analyzed with the Video Intelligence API, which Google has deprecated and will shut down on September 14, 2027 (see the [Video Intelligence API deprecations page](https://docs.cloud.google.com/video-intelligence/docs/deprecations)). The upload analysis has to be moved to Gemini before that date, otherwise uploads stop working. YouTube links are analyzed with Gemini only and are not affected.
+
 ## Security
 
 Use a dedicated Google Cloud project or bucket for this solution, and only upload videos you have the rights to process. See [SECURITY.md](SECURITY.md) for how to report vulnerabilities.
