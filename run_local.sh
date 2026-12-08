@@ -27,4 +27,6 @@ if [[ -n "${GCP_PROJECT_ID:-}" && -z "${GOOGLE_CLOUD_QUOTA_PROJECT:-}" && -z "${
   export GOOGLE_CLOUD_QUOTA_PROJECT="$GCP_PROJECT_ID"
 fi
 
-npm run dev
+# Bind to loopback so the local dev server is not exposed on the network and Next.js detects
+# port conflicts on localhost (falling back to the next free port automatically).
+npm run dev -- -H localhost "$@"

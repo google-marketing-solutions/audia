@@ -2,9 +2,9 @@
 
 Audia is a web application prototype that uses AI to generate audio descriptions for videos, enhancing accessibility for visually impaired users. It leverages Google's Gemini models to analyze video content and generate descriptive text, which is then converted to speech using advanced Text-to-Speech (TTS) models.
 
-## European Accessibility Act (EAA)
+## Video Accessibility
 
-This solution can assist organizations in complying with the [European Accessibility Act (EAA)](https://eur-lex.europa.eu/eli/dir/2019/882/oj). The EAA requires certain products and services, including audiovisual media services, to be accessible to persons with disabilities. By automatically generating audio descriptions, this tool helps meet the requirement for making video content perceivable to visually impaired users.
+Audio descriptions narrate key visual information in a video during natural pauses in dialogue, helping make video content more accessible to blind and low-vision viewers. This prototype assists with drafting and synthesizing audio descriptions as a starting point for review; organizations remain responsible for evaluating their content against any applicable accessibility guidelines or obligations.
 
 ## Getting Started
 
