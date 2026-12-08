@@ -31,11 +31,10 @@ Copy `configuration.env.template` to `configuration.env` and fill in your settin
    ```bash
    gcloud auth login
    gcloud auth application-default login
-   gcloud auth application-default set-quota-project <GCP_PROJECT_ID>
    bash setup.sh
    ```
 
-2. Install dependencies and start the development server:
+2. Install dependencies and start the development server (`run_local.sh` loads `configuration.env` and automatically sets `GOOGLE_CLOUD_QUOTA_PROJECT` to `GCP_PROJECT_ID` for local ADC calls):
 
    ```bash
    npm ci
