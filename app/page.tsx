@@ -491,6 +491,8 @@ export default function Home() {
     setYoutubeInput("");
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
+    // The duration belongs to the cleared video as well and must not size the next summary.
+    setVideoDurationSeconds(null);
     setAnalysis(null);
     setSummaryAudioUrl(null);
     setSummaryAudioError(null);
