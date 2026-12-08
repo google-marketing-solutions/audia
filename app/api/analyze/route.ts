@@ -35,6 +35,15 @@ const FORM_OVERHEAD_BYTES = 1024 * 1024;
 const CLIENT_CLOSED_REQUEST = 499;
 
 /**
+ * Time the enhancement of the Video Intelligence timeline may take, in milliseconds.
+ *
+ * The enhancement is a single Gemini request that is not streamed, and Node.js gives up on a
+ * request whose response has not started after 300 seconds. The budget stays below that limit,
+ * so that the route ends the enhancement itself and continues with the original timeline.
+ */
+const ENHANCE_BUDGET_MS = 270 * 1000;
+
+/**
  * Builds the response for a request whose client has disconnected. Nobody receives it; it keeps
  * the stopped analysis from being logged and answered as a server error.
  *
@@ -120,8 +129,21 @@ export async function analyzeVideoHandler(req: NextRequest) {
         const flattenedEvents = flattenVideoAnnotations(operationResult.annotationResults || []);
 
         console.log('Enhancing video analysis...');
-        const enhancedEvents = await enhanceVideoAnalysis(flattenedEvents, model, undefined, req.signal);
-        const eventsJsonText = JSON.stringify(enhancedEvents, null, 2);
+        // The enhancement only polishes the timeline, so the analysis continues with the original
+        // events if it fails or exceeds its budget. A client disconnect still stops the analysis.
+        const enhanceBudget = AbortSignal.timeout(ENHANCE_BUDGET_MS);
+        const enhanceSignal = AbortSignal.any([req.signal, enhanceBudget]);
+        let timelineEvents = flattenedEvents;
+        try {
+          timelineEvents = await enhanceVideoAnalysis(flattenedEvents, model, undefined, enhanceSignal);
+        } catch (error) {
+          if (req.signal.aborted) throw error;
+          const reason = enhanceBudget.aborted
+            ? `no result within ${ENHANCE_BUDGET_MS / 1000} seconds`
+            : error instanceof Error ? error.message : String(error);
+          console.warn(`Enhancing the video analysis failed (${reason}), continuing with the original events.`);
+        }
+        const eventsJsonText = JSON.stringify(timelineEvents, null, 2);
 
         const finalPrompt = `
 Here is a timeline of events extracted from a video:
