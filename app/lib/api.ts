@@ -94,6 +94,19 @@ export async function generateSpeechApi(
 }
 
 /**
+ * Optional audio summary settings forwarded to /api/analyze so the initial audio description
+ * script is returned in the same Gemini call as the scene breakdown.
+ */
+export interface AnalyzeVideoOptions {
+  audioSummaryPrompt?: string;
+  language?: string;
+  wordsPerMinute?: number;
+  maxSyncOffset?: number;
+  videoDurationSeconds?: number | null;
+  summaryInstructions?: string;
+}
+
+/**
  * Calls the /api/analyze route.
  *
  * @param file - The video file to analyze, or null if using a YouTube URL.
@@ -101,6 +114,7 @@ export async function generateSpeechApi(
  * @param prompt - The instruction prompt for the analysis.
  * @param model - The identifier of the AI model to use.
  * @param signal - Optional AbortSignal to cancel the fetch request.
+ * @param options - Optional audio summary instructions, language, and pacing parameters.
  * @return A promise that resolves to an object containing the parsed analysis.
  * @throws ApiError if the server answers with an error status.
  */
@@ -109,13 +123,32 @@ export async function analyzeVideoApi(
   youtubeUrl: string | null,
   prompt: string,
   model: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: AnalyzeVideoOptions
 ): Promise<AnalyzeVideoResponse> {
   const formData = new FormData();
   if (file) formData.append("file", file);
   if (youtubeUrl) formData.append("youtubeUrl", youtubeUrl);
   formData.append("prompt", prompt);
   formData.append("model", model);
+  if (options?.audioSummaryPrompt) {
+    formData.append("audioSummaryPrompt", options.audioSummaryPrompt);
+  }
+  if (options?.language) {
+    formData.append("language", options.language);
+  }
+  if (typeof options?.wordsPerMinute === 'number') {
+    formData.append("wordsPerMinute", options.wordsPerMinute.toString());
+  }
+  if (typeof options?.maxSyncOffset === 'number') {
+    formData.append("maxSyncOffset", options.maxSyncOffset.toString());
+  }
+  if (typeof options?.videoDurationSeconds === 'number' && options.videoDurationSeconds > 0) {
+    formData.append("videoDurationSeconds", options.videoDurationSeconds.toString());
+  }
+  if (options?.summaryInstructions?.trim()) {
+    formData.append("summaryInstructions", options.summaryInstructions.trim());
+  }
 
   const response = await fetch("/api/analyze", {
     method: "POST",

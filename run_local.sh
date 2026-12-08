@@ -21,7 +21,7 @@ if [[ -f configuration.env ]]; then
   set +a
 fi
 
-# Bill local ADC calls (Video Intelligence, Text-to-Speech, Cloud Storage) to GCP_PROJECT_ID
+# Bill local ADC calls (Vertex AI, Text-to-Speech, Cloud Storage) to GCP_PROJECT_ID
 # without modifying the user's global ADC file.
 if [[ -n "${GCP_PROJECT_ID:-}" && -z "${GOOGLE_CLOUD_QUOTA_PROJECT:-}" && -z "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]]; then
   export GOOGLE_CLOUD_QUOTA_PROJECT="$GCP_PROJECT_ID"

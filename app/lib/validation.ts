@@ -57,6 +57,18 @@ const MIN_SPEAKING_RATE = 0.25;
 /** Fastest speaking rate Cloud Text-to-Speech accepts. */
 const MAX_SPEAKING_RATE = 2.0;
 
+/** Minimum target pacing supported in settings, in words per minute. */
+const MIN_WORDS_PER_MINUTE = 50;
+
+/** Maximum target pacing supported in settings, in words per minute. */
+const MAX_WORDS_PER_MINUTE = 300;
+
+/** Minimum allowed synchronization offset, in seconds. */
+const MIN_SYNC_OFFSET_SECONDS = 0;
+
+/** Maximum allowed synchronization offset, in seconds. */
+const MAX_SYNC_OFFSET_SECONDS = 10;
+
 /**
  * Checks that a value is one of the supported Gemini models.
  *
@@ -96,6 +108,36 @@ export function isSupportedLanguage(value: unknown): value is string {
  */
 export function isSupportedSpeakingRate(value: unknown): value is number {
   return typeof value === 'number' && value >= MIN_SPEAKING_RATE && value <= MAX_SPEAKING_RATE;
+}
+
+/**
+ * Checks that a target words-per-minute value is within the supported settings range.
+ *
+ * @param value - The untrusted words-per-minute value.
+ * @return True if the value is a finite number within the accepted range.
+ */
+export function isSupportedWordsPerMinute(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= MIN_WORDS_PER_MINUTE &&
+    value <= MAX_WORDS_PER_MINUTE
+  );
+}
+
+/**
+ * Checks that a maximum synchronization offset (in seconds) is within the supported range.
+ *
+ * @param value - The untrusted synchronization offset.
+ * @return True if the value is a finite number within the accepted range.
+ */
+export function isSupportedMaxSyncOffset(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= MIN_SYNC_OFFSET_SECONDS &&
+    value <= MAX_SYNC_OFFSET_SECONDS
+  );
 }
 
 /**

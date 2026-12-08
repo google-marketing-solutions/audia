@@ -55,7 +55,7 @@ The deployment script:
 - Enables required Google Cloud APIs, builds the container image in Cloud Build, and pushes it to a dedicated regional Artifact Registry repository, with write access scoped to that repository for the project's default Cloud Build service account.
 - Deploys to Cloud Run with `--no-allow-unauthenticated` behind Identity-Aware Proxy (IAP), grants `roles/run.invoker` to the IAP service agent, and grants IAP access only to the deploying principal.
 - Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`.
-- Creates `GCS_BUCKET_NAME` if needed, with uniform bucket-level access, public access prevention, and a lifecycle rule that deletes leftover objects under `video-intelligence/` after one day (existing bucket lifecycle rules are left unchanged). Uploaded videos are deleted right after analysis.
+- Creates `GCS_BUCKET_NAME` if needed, with uniform bucket-level access, public access prevention, and a lifecycle rule that deletes leftover objects under `uploads/` after one day (existing bucket lifecycle rules are left unchanged). Uploaded videos are deleted right after analysis.
 
 **Projects outside an organization:** if the project is not inside a Google Cloud organization, the `gcloud run deploy --iap` call in `deploy.sh` warns that IAP may require initial setup via the Cloud Console. In that case, use the Cloud Run UI to enable IAP for the first time in the project (see the [Cloud Run documentation](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run#custom-oauth-client)).
 
@@ -72,10 +72,6 @@ gcloud iap web add-iam-policy-binding \
 ```
 
 **Upgrading an existing deployment:** earlier internal versions granted `Storage Object Admin` on the whole project. `setup.sh` prints the command to remove that binding if it still exists.
-
-## Known limitations
-
-Uploaded video files are analyzed with the Video Intelligence API, which Google has deprecated and will shut down on September 14, 2027 (see the [Video Intelligence API deprecations page](https://docs.cloud.google.com/video-intelligence/docs/deprecations)). The upload analysis has to be moved to Gemini before that date, otherwise uploads stop working. YouTube links are analyzed with Gemini only and are not affected.
 
 ## Security
 

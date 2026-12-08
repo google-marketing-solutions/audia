@@ -15,13 +15,25 @@
  * limitations under the License.
  */
 
+import {Storage, type File as GcsFile} from '@google-cloud/storage';
 import {GoogleGenAI, MediaResolution, Type} from '@google/genai';
+import {randomUUID} from 'crypto';
 import {NextRequest, NextResponse} from 'next/server';
-import {analyzeVideoBuffer, flattenVideoAnnotations, enhanceVideoAnalysis} from '@/app/lib/videoIntelligence';
-import {DEFAULT_MODEL} from '@/app/lib/constants';
+import {
+  DEFAULT_AUDIO_SUMMARY_PROMPT,
+  DEFAULT_LANGUAGE,
+  DEFAULT_MAX_SYNC_OFFSET,
+  DEFAULT_MODEL,
+  DEFAULT_PROMPT,
+  DEFAULT_WORDS_PER_MINUTE,
+} from '@/app/lib/constants';
+import {buildAudioSummaryPrompt} from '@/app/lib/prompts';
 import {
   getVertexLocation,
+  isSupportedLanguage,
+  isSupportedMaxSyncOffset,
   isSupportedModel,
+  isSupportedWordsPerMinute,
   isYoutubeUrl,
   MAX_UPLOAD_BYTES,
   toClientErrorDetails,
@@ -34,14 +46,10 @@ const FORM_OVERHEAD_BYTES = 1024 * 1024;
 /** Status of a request whose client disconnected before the response was ready. */
 const CLIENT_CLOSED_REQUEST = 499;
 
-/**
- * Time the enhancement of the Video Intelligence timeline may take, in milliseconds.
- *
- * The enhancement is a single Gemini request that is not streamed, and Node.js gives up on a
- * request whose response has not started after 300 seconds. The budget stays below that limit,
- * so that the route ends the enhancement itself and continues with the original timeline.
- */
-const ENHANCE_BUDGET_MS = 270 * 1000;
+/** Folder in the bucket that temporarily stages uploaded videos for Vertex AI Gemini. */
+const UPLOAD_FOLDER = 'uploads';
+
+const storage = new Storage();
 
 /**
  * Builds the response for a request whose client has disconnected. Nobody receives it; it keeps
@@ -55,17 +63,35 @@ function clientClosedResponse() {
 }
 
 /**
- * Handles POST requests to analyze a video or YouTube URL using the Google GenAI SDK.
+ * Parses an optional numeric form field.
  *
- * The analysis stops when the server learns that the client has disconnected: no further stage
- * is started, a running Video Intelligence annotation is cancelled and a running Gemini request
- * is abandoned. The server learns of a disconnect when it is reached directly, as with
- * run_local.sh. Cloud Run does not pass client disconnects on to the container for HTTP/1.1
- * requests, so the service deployed by deploy.sh is expected to run an analysis to the end:
+ * @param entry - The raw FormDataEntryValue.
+ * @return A finite number if provided and numeric, or undefined if omitted or non-numeric.
+ */
+function parseOptionalNumber(entry: FormDataEntryValue | null): number | undefined {
+  if (typeof entry !== 'string' || !entry.trim()) return undefined;
+  const parsed = Number(entry);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/**
+ * Handles POST requests to analyze an uploaded video or YouTube URL in a single Vertex AI Gemini
+ * call that returns both the chronological scene breakdown and an initial audio description script.
+ *
+ * Uploaded files are staged temporarily in Cloud Storage so Vertex AI can read videos up to the
+ * 32 MiB upload limit without inline base64 payload restrictions, and are always deleted again in
+ * `finally`. The bucket lifecycle rule created by setup.sh acts as a backstop if the process is
+ * killed mid-request.
+ *
+ * The analysis stops when the server learns that the client has disconnected: the running Gemini
+ * request is abandoned and any staged upload is cleaned up. The server learns of a disconnect when
+ * it is reached directly, as with run_local.sh. Cloud Run does not pass client disconnects on to
+ * the container for HTTP/1.1 requests, so the service deployed by deploy.sh is expected to run an
+ * analysis to the end:
  * https://docs.cloud.google.com/run/docs/troubleshooting#client-disconnect
  *
  * @param req - The incoming NextRequest containing the form data.
- * @return A NextResponse containing the parsed analysis.
+ * @return A NextResponse containing the parsed scenes and initial audio_track.
  */
 export async function analyzeVideoHandler(req: NextRequest) {
   console.log('Received request to /api/analyze');
@@ -78,6 +104,9 @@ export async function analyzeVideoHandler(req: NextRequest) {
     );
   }
 
+  let uploadedFile: GcsFile | null = null;
+  let gcsDestination: string | null = null;
+
   try {
     const data = await req.formData();
     const fileEntry = data.get('file');
@@ -85,18 +114,48 @@ export async function analyzeVideoHandler(req: NextRequest) {
     const youtubeUrlEntry = data.get('youtubeUrl');
     const youtubeUrl = typeof youtubeUrlEntry === 'string' ? youtubeUrlEntry.trim() : '';
     const promptEntry = data.get('prompt');
-    const prompt = typeof promptEntry === 'string' ? promptEntry : '';
+    const prompt = typeof promptEntry === 'string' && promptEntry.trim() ? promptEntry : DEFAULT_PROMPT;
+    const audioSummaryPromptEntry = data.get('audioSummaryPrompt');
+    const audioSummaryPrompt =
+      typeof audioSummaryPromptEntry === 'string' && audioSummaryPromptEntry.trim()
+        ? audioSummaryPromptEntry
+        : DEFAULT_AUDIO_SUMMARY_PROMPT;
+    const summaryInstructionsEntry = data.get('summaryInstructions');
+    const summaryInstructions =
+      typeof summaryInstructionsEntry === 'string' ? summaryInstructionsEntry.trim() : '';
     const model = data.get('model') || DEFAULT_MODEL;
+    const languageEntry = data.get('language');
+    const language =
+      typeof languageEntry === 'string' && languageEntry.trim() ? languageEntry.trim() : DEFAULT_LANGUAGE;
+    const wordsPerMinute = parseOptionalNumber(data.get('wordsPerMinute')) ?? DEFAULT_WORDS_PER_MINUTE;
+    const maxSyncOffset = parseOptionalNumber(data.get('maxSyncOffset')) ?? DEFAULT_MAX_SYNC_OFFSET;
+    const videoDurationSeconds = parseOptionalNumber(data.get('videoDurationSeconds'));
 
     if (!isSupportedModel(model)) {
       return NextResponse.json({ error: 'Unsupported model.' }, { status: 400 });
     }
+    if (!isSupportedLanguage(language)) {
+      return NextResponse.json({ error: 'Unsupported language.' }, { status: 400 });
+    }
+    if (!isSupportedWordsPerMinute(wordsPerMinute)) {
+      return NextResponse.json({ error: 'Unsupported words per minute.' }, { status: 400 });
+    }
+    if (!isSupportedMaxSyncOffset(maxSyncOffset)) {
+      return NextResponse.json({ error: 'Unsupported max sync offset.' }, { status: 400 });
+    }
 
     console.log(
-      `Request details: hasFile=${Boolean(file)}, fileSize=${file?.size ?? 0}, hasYoutubeUrl=${Boolean(youtubeUrl)}, model=${model}`
+      `Request details: hasFile=${Boolean(file)}, fileSize=${file?.size ?? 0}, hasYoutubeUrl=${Boolean(youtubeUrl)}, model=${model}, language=${language}`
     );
 
-    let contents;
+    const gcpProjectId = process.env.GCP_PROJECT_ID;
+    if (!gcpProjectId || gcpProjectId === 'undefined') {
+      throw new Error(
+        'GCP_PROJECT_ID is not configured. Please set GCP_PROJECT_ID in configuration.env or environment variables.'
+      );
+    }
+
+    let videoPart: {fileData: {fileUri: string; mimeType: string}};
 
     if (youtubeUrl) {
       if (!isYoutubeUrl(youtubeUrl)) {
@@ -105,66 +164,52 @@ export async function analyzeVideoHandler(req: NextRequest) {
           { status: 400 }
         );
       }
-      console.log('Processing YouTube URL...');
-      const videoPart = {
+      console.log('Processing YouTube URL with Gemini...');
+      videoPart = {
         fileData: {
           fileUri: youtubeUrl,
           mimeType: 'video/mp4',
         },
       };
-      const textPart = { text: prompt };
-      contents = [{ role: 'user', parts: [videoPart, textPart] }];
     } else if (file) {
       const uploadError = validateVideoUpload(file);
       if (uploadError) {
         return NextResponse.json({ error: uploadError }, { status: 400 });
       }
-      console.log('Processing uploaded file through Video Intelligence...');
+      const bucketName = process.env.GCS_BUCKET_NAME;
+      if (!bucketName || bucketName === 'undefined') {
+        throw new Error(
+          'GCS_BUCKET_NAME is not configured. Please set GCS_BUCKET_NAME in configuration.env or environment variables.'
+        );
+      }
       try {
+        req.signal.throwIfAborted();
         const bytes = await file.arrayBuffer();
         const videoBuffer = Buffer.from(bytes);
+        const mimeType = file.type || 'video/mp4';
+        const destinationPath = `${UPLOAD_FOLDER}/${randomUUID()}`;
+        gcsDestination = `gs://${bucketName}/${destinationPath}`;
+        uploadedFile = storage.bucket(bucketName).file(destinationPath);
 
-        console.log('Running Video Intelligence API...');
-        const operationResult = await analyzeVideoBuffer(videoBuffer, 'en-US', req.signal);
-        const flattenedEvents = flattenVideoAnnotations(operationResult.annotationResults || []);
+        console.log(`Staging uploaded video to ${gcsDestination}...`);
+        await uploadedFile.save(videoBuffer, {
+          resumable: false,
+          contentType: mimeType,
+        });
+        req.signal.throwIfAborted();
 
-        console.log('Enhancing video analysis...');
-        // The enhancement only polishes the timeline, so the analysis continues with the original
-        // events if it fails or exceeds its budget. A client disconnect still stops the analysis.
-        const enhanceBudget = AbortSignal.timeout(ENHANCE_BUDGET_MS);
-        const enhanceSignal = AbortSignal.any([req.signal, enhanceBudget]);
-        let timelineEvents = flattenedEvents;
-        try {
-          timelineEvents = await enhanceVideoAnalysis(flattenedEvents, model, undefined, enhanceSignal);
-        } catch (error) {
-          if (req.signal.aborted) throw error;
-          const reason = enhanceBudget.aborted
-            ? `no result within ${ENHANCE_BUDGET_MS / 1000} seconds`
-            : error instanceof Error ? error.message : String(error);
-          console.warn(`Enhancing the video analysis failed (${reason}), continuing with the original events.`);
-        }
-        const eventsJsonText = JSON.stringify(timelineEvents, null, 2);
-
-        const finalPrompt = `
-Here is a timeline of events extracted from a video:
-${eventsJsonText}
-
-Each event has a "timestamp" (start time in seconds) and, for spoken text, an "endTimestamp" (end time in seconds).
-Assign every event to the scene whose time range it overlaps. A "spoken text" event belongs to the scene that covers its timestamp range, so the spokenText of a scene must contain exactly the phrases spoken between its start and end, and nothing that is spoken in another scene. Never put the whole transcript into the first scene, and leave spokenText empty for scenes in which nobody speaks.
-
-Based on this timeline, follow the instructions below to assemble coherent scenes.
-
-Instructions:
-${prompt}
-`;
-        contents = [{ role: 'user', parts: [{ text: finalPrompt }] }];
-        console.log('File processed successfully with Video Intelligence pipeline.');
+        videoPart = {
+          fileData: {
+            fileUri: gcsDestination,
+            mimeType,
+          },
+        };
       } catch (error) {
         if (req.signal.aborted) return clientClosedResponse();
         return NextResponse.json(
           {
-            error: 'Error processing uploaded file.',
-            details: toClientErrorDetails('Error processing uploaded file with Video Intelligence', error),
+            error: 'Error staging uploaded file.',
+            details: toClientErrorDetails('Error staging uploaded file in Cloud Storage', error),
           },
           { status: 500 }
         );
@@ -177,17 +222,28 @@ ${prompt}
       );
     }
 
+    const audioSummaryInstructions = buildAudioSummaryPrompt({
+      audioSummaryPrompt,
+      language,
+      wordsPerMinute,
+      maxSyncOffset,
+      videoDurationSeconds,
+      summaryInstructions,
+    });
+
+    const combinedPrompt = [
+      'Analyze this video and return both a chronological scene breakdown (`scenes`) and a complete audio description script (`audio_track.description`) in a single JSON response.',
+      '',
+      '## Part 1: Scene Breakdown (`scenes`)',
+      prompt,
+      'Ensure every scene has accurate numeric `start` and `end` times in seconds, an objective visual `description`, exact `visibleText` (or "None" if no on-screen text is visible), and exact `spokenText` (or "None" if nobody speaks during that scene).',
+      '',
+      '## Part 2: Audio Description Script (`audio_track.description`)',
+      audioSummaryInstructions,
+    ].join('\n');
+
     try {
-      console.log('Calling Gemini API to assemble scenes...');
-      const gcpProjectId = process.env.GCP_PROJECT_ID;
-
-      // Require explicit GCP project ID configuration
-      if (!gcpProjectId || gcpProjectId === 'undefined') {
-        throw new Error(
-          'GCP_PROJECT_ID is not configured. Please set GCP_PROJECT_ID in configuration.env or environment variables.'
-        );
-      }
-
+      console.log('Calling Vertex AI Gemini for single-pass video analysis and audio summary...');
       const ai = new GoogleGenAI({
         vertexai: true,
         project: gcpProjectId,
@@ -198,11 +254,15 @@ ${prompt}
       req.signal.throwIfAborted();
       const response = await ai.models.generateContent({
         model,
-        contents,
+        contents: [{ role: 'user', parts: [videoPart, { text: combinedPrompt }] }],
         config: {
           abortSignal: req.signal,
           thinkingConfig: { includeThoughts: false },
-          mediaResolution: MediaResolution.MEDIA_RESOLUTION_LOW,
+          // Uploaded clips are capped at 32 MiB so MEDIUM keeps small on-screen text readable;
+          // YouTube videos can be much longer, so LOW keeps their token usage bounded.
+          mediaResolution: file
+            ? MediaResolution.MEDIA_RESOLUTION_MEDIUM
+            : MediaResolution.MEDIA_RESOLUTION_LOW,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -228,12 +288,12 @@ ${prompt}
                     visibleText: {
                       type: Type.STRING,
                       description:
-                        'Any text visible on the screen during this scene (e.g., logos, subtitles).',
+                        'Any text visible on the screen during this scene (e.g., logos, subtitles), or "None" if none.',
                     },
                     spokenText: {
                       type: Type.STRING,
                       description:
-                        'A transcript of the spoken words in this scene.',
+                        'A transcript of the spoken words in this scene, or "None" if nobody speaks.',
                     },
                   },
                   required: [
@@ -245,19 +305,40 @@ ${prompt}
                   ],
                 },
               },
+              audio_track: {
+                type: Type.OBJECT,
+                description: 'The complete spoken audio description script for the video.',
+                properties: {
+                  description: {
+                    type: Type.STRING,
+                    description: 'The spoken text of the audio description summary.',
+                  },
+                },
+                required: ['description'],
+              },
             },
-            required: ['scenes'],
+            required: ['scenes', 'audio_track'],
           },
         },
       });
 
       console.log('Gemini API call successful.');
 
-      let parsedAnalysis;
+      let parsedAnalysis: unknown;
       try {
         parsedAnalysis = JSON.parse(response.text || '');
       } catch {
         parsedAnalysis = response.text;
+      }
+
+      if (
+        parsedAnalysis &&
+        typeof parsedAnalysis === 'object' &&
+        'audio_track' in parsedAnalysis &&
+        parsedAnalysis.audio_track &&
+        typeof parsedAnalysis.audio_track === 'object'
+      ) {
+        (parsedAnalysis.audio_track as Record<string, unknown>).language = language;
       }
 
       return NextResponse.json({
@@ -282,6 +363,14 @@ ${prompt}
       },
       { status: 500 }
     );
+  } finally {
+    if (uploadedFile) {
+      try {
+        await uploadedFile.delete({ ignoreNotFound: true });
+      } catch (e) {
+        console.warn(`Failed to delete temporary upload ${gcsDestination}`, e);
+      }
+    }
   }
 }
 

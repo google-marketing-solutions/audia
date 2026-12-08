@@ -71,6 +71,7 @@ import {
   VOICES,
   type ModelType,
 } from './lib/constants';
+import {buildAudioSummaryPrompt} from './lib/prompts';
 import {cn} from './lib/utils';
 import {validateVideoUpload} from './lib/validation';
 
@@ -110,12 +111,6 @@ export interface VideoPlayerElement extends HTMLVideoElement {
   getCurrentTime?: () => number;
   seekTo?: (amount: number, type?: 'seconds' | 'fraction') => void;
   getInternalPlayer?: () => { unloadModule?: (module: string) => void } | null;
-}
-
-function getDurationPromptConstraint(videoDurationSeconds: number, targetWordsPerMinute: number) : string {
-  const targetWordCount = Math.floor(videoDurationSeconds * (targetWordsPerMinute / 60));
-  return `\n\nIMPORTANT: The audio track summary must be approximately ${Math.round(videoDurationSeconds)} seconds long to match the video length.
-  Keep the summary under ${targetWordCount} words. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
 }
 
 interface TypedReactPlayerProps {
@@ -220,22 +215,22 @@ export default function Home() {
     setSummaryAudioError(null);
 
     try {
-      let finalPrompt = audioSummaryPrompt.replace('{{MAX_SYNC_OFFSET}}', maxSyncOffset.toString());
       let duration = videoDurationSeconds;
       if (!duration && playerRef.current) {
         duration = typeof playerRef.current.getDuration === 'function' ? playerRef.current.getDuration() : playerRef.current.duration;
       }
       console.log("resolved videoDurationSeconds", duration);
-      if (typeof duration !== 'number' || duration <= 0) {
+      if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
         throw new Error("Video duration must be a number greater than 0. Please play the video for a second so it can load.");
       }
-      finalPrompt += getDurationPromptConstraint(duration, wordsPerMinute);
-
-      finalPrompt += `\n\nIMPORTANT: Please provide the response in ${LANGUAGES.find(l => l.code === selectedLanguage)?.name || selectedLanguage}.`;
-
-      if (summaryInstructions.trim()) {
-        finalPrompt += `\n\nAdditional Instructions: ${summaryInstructions.trim()}`;
-      }
+      const finalPrompt = buildAudioSummaryPrompt({
+        audioSummaryPrompt,
+        language: selectedLanguage,
+        wordsPerMinute,
+        maxSyncOffset,
+        videoDurationSeconds: duration,
+        summaryInstructions,
+      });
 
       // Construct final prompt based on analysis scenes
       const scenesText = JSON.stringify(analysis.scenes, null, 2);
@@ -631,8 +626,46 @@ export default function Home() {
     abortControllerRef.current = new AbortController();
 
     try {
-      const response = await analyzeVideoApi(file, youtubeUrl, prompt, selectedModel, abortControllerRef.current.signal) as { analysis: Analysis };
-      const newAnalysis = response.analysis;
+      let duration = videoDurationSeconds;
+      if (!duration && playerRef.current) {
+        const candidate =
+          typeof playerRef.current.getDuration === 'function'
+            ? playerRef.current.getDuration()
+            : playerRef.current.duration;
+        if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+          duration = candidate;
+        }
+      }
+
+      const response = await analyzeVideoApi(
+        file,
+        youtubeUrl,
+        prompt,
+        selectedModel,
+        abortControllerRef.current.signal,
+        {
+          audioSummaryPrompt,
+          language: selectedLanguage,
+          wordsPerMinute,
+          maxSyncOffset,
+          videoDurationSeconds: duration,
+          summaryInstructions,
+        }
+      ) as { analysis: Analysis };
+      const rawAnalysis = response.analysis;
+      const newAnalysis: Analysis = {
+        ...rawAnalysis,
+        ...(rawAnalysis.audio_track
+          ? {
+              audio_track: {
+                voice: selectedVoice,
+                speakingRate,
+                language: selectedLanguage,
+                ...rawAnalysis.audio_track,
+              },
+            }
+          : {}),
+      };
       setAnalysis(newAnalysis);
       saveAnalysis(newAnalysis);
     } catch (err) {

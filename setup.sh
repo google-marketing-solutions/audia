@@ -61,7 +61,6 @@ gcloud services enable \
   cloudbuild.googleapis.com \
   iap.googleapis.com \
   aiplatform.googleapis.com \
-  videointelligence.googleapis.com \
   texttospeech.googleapis.com \
   storage.googleapis.com \
   --project="$PROJECT_ID"
@@ -163,16 +162,16 @@ gcloud storage buckets add-iam-policy-binding "$BUCKET_URL" \
 # rules are never overwritten.
 EXISTING_LIFECYCLE=$(gcloud storage buckets describe "$BUCKET_URL" --project="$PROJECT_ID" --format="value(lifecycle_config)")
 if [[ -z "$EXISTING_LIFECYCLE" ]]; then
-  echo "Adding a 1-day deletion lifecycle rule for video-intelligence/ uploads..."
+  echo "Adding a 1-day deletion lifecycle rule for uploads/..."
   LIFECYCLE_FILE=$(mktemp)
   trap 'rm -f "$LIFECYCLE_FILE"' EXIT
   cat > "$LIFECYCLE_FILE" <<'EOF'
-{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["video-intelligence/"]}}]}
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["uploads/"]}}]}
 EOF
   gcloud storage buckets update "$BUCKET_URL" --project="$PROJECT_ID" --lifecycle-file="$LIFECYCLE_FILE" > /dev/null
 else
   echo "Warning: $BUCKET_URL already has lifecycle rules, which were left unchanged."
-  echo "     Add a rule that deletes objects under video-intelligence/ after 1 day."
+  echo "     Add a rule that deletes objects under uploads/ after 1 day."
 fi
 
 # Earlier versions granted 'Storage Object Admin' on the whole project. Report it so it can be removed.

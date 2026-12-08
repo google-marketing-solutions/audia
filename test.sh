@@ -24,15 +24,17 @@ if [ ! -f "$VIDEO" ]; then
   exit 1
 fi
 
+BASE_URL="${BASE_URL:-http://localhost:3000}"
+
 echo "Testing /api/analyze route with $VIDEO..."
-echo "Please make sure your Next.js server is running on http://localhost:3000 in another terminal."
-echo "This endpoint runs the full pipeline: Video Intelligence -> Enhance -> Gemini Assembly"
+echo "Please make sure your Next.js server is running on $BASE_URL in another terminal."
+echo "This endpoint analyzes the video with Vertex AI Gemini in a single call."
 
 # Provide a sample prompt similar to what the UI might send
 PROMPT="Analyze this video and identify distinct scenes. For each scene, describe the visual content, any text visible on screen, and the spoken words."
 MODEL="gemini-4-hydrogen"
 
-curl -s -X POST http://localhost:3000/api/analyze \
+curl -s -X POST "${BASE_URL}/api/analyze" \
   -F "file=@\"${VIDEO}\";type=video/mp4" \
   -F "prompt=$PROMPT" \
   -F "model=$MODEL" \
