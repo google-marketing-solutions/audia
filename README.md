@@ -20,7 +20,7 @@ Copy `configuration.env.template` to `configuration.env` and fill in your settin
 
 - `GCP_PROJECT_ID`: Your Google Cloud project ID.
 - `GCS_BUCKET_NAME`: Cloud Storage bucket used to temporarily stage uploaded videos during analysis.
-- `REGION`: Vertex AI endpoint location (`global` by default, or a region such as `us-central1` or `europe-west4`).
+- `REGION`: Vertex AI endpoint location. Keep the default `global`. It is the only supported value, because the Gemini models the app offers are not served on regional endpoints such as `us-central1`.
 - `CLOUD_RUN_REGION`: Region for Cloud Run, Artifact Registry, and `GCS_BUCKET_NAME` (for example `us-central1`).
 - `SERVICE_NAME`: Name for the Cloud Run service, Artifact Registry repository, and runtime service account (6–30 lowercase letters, digits, or hyphens, starting with a letter).
 
