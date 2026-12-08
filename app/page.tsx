@@ -480,6 +480,8 @@ export default function Home() {
    * @return A promise that resolves when clearing is complete.
    */
   const handleClear = async () => {
+    // A running analysis belongs to the video that is cleared, so its result must not arrive later.
+    abortControllerRef.current?.abort();
     await clearVideo();
     await clearAnalysis();
     await clearAudio();
