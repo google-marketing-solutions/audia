@@ -36,13 +36,14 @@ describe('buildAudioSummaryPrompt', () => {
     assert.match(prompt, /under 90 words/);
   });
 
-  it('clamps target word count to at least 1 word for very short videos', () => {
+  it('clamps sub-second durations and word counts to at least 1 second and 1 word', () => {
     const prompt = buildAudioSummaryPrompt({
       wordsPerMinute: 120,
       videoDurationSeconds: 0.2,
     });
 
-    assert.match(prompt, /under 1 words/);
+    assert.match(prompt, /approximately 1 second long/);
+    assert.match(prompt, /under 1 word\./);
   });
 
   it('falls back to WPM pacing guidance when duration is missing, non-positive, non-finite, or extreme', () => {
@@ -63,7 +64,7 @@ describe('buildAudioSummaryPrompt', () => {
       });
 
       assert.match(prompt, /roughly 150 words per minute/);
-      assert.doesNotMatch(prompt, /approximately .* seconds long/);
+      assert.doesNotMatch(prompt, /approximately .* seconds? long/);
       assert.doesNotMatch(prompt, /Infinity|NaN/);
     }
   });

@@ -44,6 +44,11 @@ if [[ -z "${REGION:-}" ]]; then
   exit 1
 fi
 
+if [[ "$REGION" != "global" && "$REGION" != "us" && "$REGION" != "eu" ]]; then
+  echo "Error: REGION must be one of: global, us, or eu (got '$REGION'). Please check configuration.env."
+  exit 1
+fi
+
 if [[ -z "${CLOUD_RUN_REGION:-}" ]]; then
   echo "Error: Please set your CLOUD_RUN_REGION in configuration.env"
   exit 1
@@ -54,12 +59,13 @@ if [[ -z "${SERVICE_NAME:-}" ]]; then
   exit 1
 fi
 
-# Fail fast: Run local clean install, lint, and build before uploading to Cloud Build
+# Fail fast: Run local clean install, tests, lint, and build before uploading to Cloud Build
 echo "Starting local pre-flight checks..."
 npm ci
+npm test
 npm run lint
 npm run build
-echo "Local lint and build checks passed! Proceeding to Cloud Build..."
+echo "Local test, lint, and build checks passed! Proceeding to Cloud Build..."
 
 # Run setup script to enable APIs, create Artifact Registry and GCS resources, and bind IAM roles
 echo "Running setup script..."

@@ -74,8 +74,11 @@ export async function generateContentAction(
     });
 
     const finishReason = response.candidates?.[0]?.finishReason;
+    const blockReason = response.promptFeedback?.blockReason;
     if (finishReason === FinishReason.MAX_TOKENS) {
-      console.error(`Gemini response truncated in generateContentAction (finishReason=${finishReason}).`);
+      console.error(
+        `Gemini response truncated in generateContentAction (finishReason=${finishReason}, blockReason=${blockReason ?? 'NONE'}).`
+      );
       return {
         error:
           'The generated summary was truncated because it exceeded the model output limit. Try shorter instructions or a shorter video.',
@@ -84,7 +87,7 @@ export async function generateContentAction(
 
     if (!response.text?.trim()) {
       console.error(
-        `Gemini returned an empty response in generateContentAction (finishReason=${finishReason ?? 'UNKNOWN'}).`
+        `Gemini returned an empty response in generateContentAction (finishReason=${finishReason ?? 'UNKNOWN'}, blockReason=${blockReason ?? 'NONE'}).`
       );
       return {
         error: 'The model did not return a response. Please try again.',

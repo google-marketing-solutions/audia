@@ -18,6 +18,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, describe, it} from 'node:test';
 import {
+  getTextToSpeechApiEndpoint,
   getVertexLocation,
   isSupportedLanguage,
   isSupportedMaxSyncOffset,
@@ -30,11 +31,12 @@ import {
   MAX_UPLOAD_BYTES,
   normalizeVideoMimeType,
   parseOptionalNumber,
+  resolveVideoMimeType,
   validateVideoUpload,
 } from '../app/lib/validation';
 
-function fakeFile(size: number, type: string): File {
-  return { size, type } as File;
+function fakeFile(size: number, type: string, name = ''): File {
+  return { size, type, name } as File;
 }
 
 describe('getVertexLocation', () => {
@@ -69,6 +71,23 @@ describe('getVertexLocation', () => {
       env.REGION = invalid;
       assert.throws(() => getVertexLocation(), /global, us, or eu/);
     }
+  });
+
+  it('maps REGION to matching regional Cloud Text-to-Speech endpoints', () => {
+    delete env.REGION;
+    assert.equal(getTextToSpeechApiEndpoint(), undefined);
+
+    env.REGION = 'global';
+    assert.equal(getTextToSpeechApiEndpoint(), undefined);
+
+    env.REGION = 'us';
+    assert.equal(getTextToSpeechApiEndpoint(), 'us-texttospeech.googleapis.com');
+
+    env.REGION = 'eu';
+    assert.equal(getTextToSpeechApiEndpoint(), 'eu-texttospeech.googleapis.com');
+
+    env.REGION = 'us-central1';
+    assert.throws(() => getTextToSpeechApiEndpoint(), /global, us, or eu/);
   });
 });
 
@@ -119,6 +138,29 @@ describe('validateVideoUpload and normalizeVideoMimeType', () => {
       assert.equal(normalizeVideoMimeType(unsupported), null);
       assert.match(validateVideoUpload(fakeFile(1024, unsupported)) ?? '', /Unsupported video format/);
     }
+  });
+
+  it('falls back to filename extension when file.type is empty or application/octet-stream', () => {
+    assert.equal(resolveVideoMimeType(fakeFile(1024, '', 'clip.flv')), 'video/x-flv');
+    assert.equal(resolveVideoMimeType(fakeFile(1024, '', 'CLIP.WMV')), 'video/wmv');
+    assert.equal(resolveVideoMimeType(fakeFile(1024, '', 'mobile.3gp')), 'video/3gpp');
+    assert.equal(resolveVideoMimeType(fakeFile(1024, '', 'movie.mov')), 'video/quicktime');
+    assert.equal(resolveVideoMimeType(fakeFile(1024, 'application/octet-stream', 'clip.mp4')), 'video/mp4');
+    assert.equal(validateVideoUpload(fakeFile(1024, '', 'clip.flv')), null);
+    assert.equal(validateVideoUpload(fakeFile(1024, 'application/octet-stream', 'clip.mp4')), null);
+
+    // Unsupported extensions remain rejected even with empty/octet-stream MIME type.
+    assert.equal(resolveVideoMimeType(fakeFile(1024, '', 'clip.avi')), null);
+    assert.equal(resolveVideoMimeType(fakeFile(1024, 'application/octet-stream', 'clip.mkv')), null);
+    assert.equal(resolveVideoMimeType(fakeFile(1024, '', 'constructor')), null);
+
+    // Explicit unsupported MIME types are NOT rescued by a .mp4 extension.
+    assert.equal(resolveVideoMimeType(fakeFile(1024, 'video/x-msvideo', 'disguised.mp4')), null);
+    assert.equal(resolveVideoMimeType(fakeFile(1024, 'image/png', 'photo.mp4')), null);
+    assert.match(
+      validateVideoUpload(fakeFile(1024, 'video/x-msvideo', 'disguised.mp4')) ?? '',
+      /Unsupported video format/
+    );
   });
 });
 

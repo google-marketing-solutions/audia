@@ -33,4 +33,8 @@ fi
 
 # Bind to loopback so the local dev server is not exposed on the network and Next.js detects
 # port conflicts on localhost (falling back to the next free port automatically).
-npm run dev -- -H localhost "$@"
+if [[ $# -gt 0 ]]; then
+  npm run dev -- -H localhost "$@"
+else
+  npm run dev -- -H localhost
+fi

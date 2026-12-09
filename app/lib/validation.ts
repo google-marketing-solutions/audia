@@ -70,6 +70,22 @@ const VIDEO_MIME_TYPE_ALIASES = new Map<string, string>([
   ['video/3gpp', 'video/3gpp'],
 ]);
 
+/**
+ * Fallback mapping from lowercased file extension to canonical Vertex AI video MIME type when
+ * browsers or CLI clients leave `file.type` empty or report `application/octet-stream`.
+ */
+const VIDEO_EXTENSION_MIME_TYPES = new Map<string, string>([
+  ['.flv', 'video/x-flv'],
+  ['.mov', 'video/quicktime'],
+  ['.mpeg', 'video/mpeg'],
+  ['.mpg', 'video/mpeg'],
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.wmv', 'video/wmv'],
+  ['.3gp', 'video/3gpp'],
+  ['.3gpp', 'video/3gpp'],
+]);
+
 /** Value for the file input `accept` attribute matching the supported video formats. */
 export const SUPPORTED_VIDEO_ACCEPT =
   'video/mp4,video/webm,video/quicktime,video/mpeg,video/x-flv,video/wmv,video/x-ms-wmv,video/3gpp,.mp4,.webm,.mov,.mpeg,.mpg,.flv,.wmv,.3gp,.3gpp';
@@ -217,6 +233,29 @@ export function normalizeVideoMimeType(mimeType: string): string | null {
 }
 
 /**
+ * Resolves the canonical Vertex AI video MIME type for an uploaded file.
+ *
+ * Uses `file.type` when present and specific. When a browser or CLI client leaves `file.type`
+ * empty or sets the generic `application/octet-stream` type, falls back to the lowercased
+ * filename extension so supported containers like `.flv`, `.wmv`, and `.3gp` are accepted.
+ * Non-generic unsupported MIME types (such as `video/x-msvideo` or `image/png`) are rejected even
+ * if the filename ends in a supported video extension.
+ *
+ * @param file - The uploaded file metadata (`type` and optional `name`).
+ * @return The canonical supported MIME type, or null if unsupported.
+ */
+export function resolveVideoMimeType(file: Pick<File, 'type'> & { name?: string }): string | null {
+  const rawType = typeof file.type === 'string' ? file.type.split(';', 1)[0].trim().toLowerCase() : '';
+  if (rawType && rawType !== 'application/octet-stream') {
+    return VIDEO_MIME_TYPE_ALIASES.get(rawType) ?? null;
+  }
+  const fileName = typeof file.name === 'string' ? file.name.trim().toLowerCase() : '';
+  const dotIndex = fileName.lastIndexOf('.');
+  if (dotIndex < 0) return null;
+  return VIDEO_EXTENSION_MIME_TYPES.get(fileName.slice(dotIndex)) ?? null;
+}
+
+/**
  * Returns the Vertex AI location from the server configuration.
  *
  * The location becomes part of the API hostname, so it is never taken from a request and is
@@ -237,13 +276,32 @@ export function getVertexLocation(): string {
 }
 
 /**
+ * Returns the regional Cloud Text-to-Speech API endpoint matching `REGION`, or undefined to use
+ * the default global endpoint.
+ *
+ * Routing `us` and `eu` deployments through `us-texttospeech.googleapis.com` and
+ * `eu-texttospeech.googleapis.com` keeps Text-to-Speech synthesis aligned with Vertex AI data
+ * residency.
+ *
+ * @return The regional TTS API hostname, or undefined when `REGION` is `global`.
+ * @throws Error if the configured `REGION` is unsupported.
+ */
+export function getTextToSpeechApiEndpoint(): string | undefined {
+  const location = getVertexLocation();
+  if (location === 'us' || location === 'eu') {
+    return `${location}-texttospeech.googleapis.com`;
+  }
+  return undefined;
+}
+
+/**
  * Validates an uploaded video before it is buffered and sent to Google Cloud.
  *
  * @param file - The uploaded file.
  * @return An error message, or null if the file is acceptable.
  */
 export function validateVideoUpload(file: File): string | null {
-  if (!normalizeVideoMimeType(file.type)) {
+  if (!resolveVideoMimeType(file)) {
     return 'Unsupported video format. Supported formats are MP4, WebM, QuickTime (MOV), MPEG, FLV, WMV, and 3GPP.';
   }
   if (file.size > MAX_UPLOAD_BYTES) {

@@ -148,7 +148,11 @@ export async function analyzeVideoApi(
   if (typeof options?.maxSyncOffset === 'number') {
     formData.append("maxSyncOffset", options.maxSyncOffset.toString());
   }
-  if (typeof options?.videoDurationSeconds === 'number' && options.videoDurationSeconds > 0) {
+  if (
+    typeof options?.videoDurationSeconds === 'number' &&
+    Number.isFinite(options.videoDurationSeconds) &&
+    options.videoDurationSeconds > 0
+  ) {
     formData.append("videoDurationSeconds", options.videoDurationSeconds.toString());
   }
   if (options?.summaryInstructions?.trim()) {

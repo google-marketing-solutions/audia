@@ -48,6 +48,6 @@
     "unrs-resolver": false
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.7.0"
   }
 }

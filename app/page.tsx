@@ -200,6 +200,7 @@ export default function Home() {
   const sceneAudioUrlRef = useRef<string | null>(null);
   const sceneAudioAbortRef = useRef<AbortController | null>(null);
   const sceneAudioRequestIdRef = useRef(0);
+  const summaryTextRequestIdRef = useRef(0);
   const summaryAudioAbortRef = useRef<AbortController | null>(null);
   const playerRef = useRef<VideoPlayerElement | null>(null);
   const sceneRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -267,18 +268,39 @@ export default function Home() {
   const regenerateTextSummary = useCallback(async (): Promise<string | null> => {
     if (!analysis) return null;
 
+    const requestId = ++summaryTextRequestIdRef.current;
     setIsSummaryTextLoading(true);
     setSummaryAudioError(null);
 
     try {
-      let duration = videoDurationSeconds;
-      if (!duration && playerRef.current) {
-        duration = typeof playerRef.current.getDuration === 'function' ? playerRef.current.getDuration() : playerRef.current.duration;
+      let duration: number | null =
+        typeof videoDurationSeconds === 'number' &&
+        Number.isFinite(videoDurationSeconds) &&
+        videoDurationSeconds > 0
+          ? videoDurationSeconds
+          : null;
+      if (duration === null && playerRef.current) {
+        const candidate =
+          typeof playerRef.current.getDuration === 'function'
+            ? playerRef.current.getDuration()
+            : playerRef.current.duration;
+        if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+          duration = candidate;
+        }
+      }
+      if (duration === null) {
+        const lastSceneEnd = analysis.scenes.reduce(
+          (maxEnd, scene) =>
+            typeof scene.end === 'number' && Number.isFinite(scene.end) && scene.end > maxEnd
+              ? scene.end
+              : maxEnd,
+          0
+        );
+        if (lastSceneEnd > 0) {
+          duration = lastSceneEnd;
+        }
       }
       console.log("resolved videoDurationSeconds", duration);
-      if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
-        throw new Error("Video duration must be a number greater than 0. Please play the video for a second so it can load.");
-      }
       const finalPrompt = buildAudioSummaryPrompt({
         audioSummaryPrompt,
         language: selectedLanguage,
@@ -306,6 +328,7 @@ export default function Home() {
       };
 
       const response = await generateContentAction(fullPrompt, selectedModel, responseSchema);
+      if (summaryTextRequestIdRef.current !== requestId) return null;
       if (response.error) throw new Error(response.error);
       if (typeof response.text !== 'string' || !response.text.trim()) {
         throw new Error('The model returned an empty summary response. Please try again.');
@@ -329,6 +352,7 @@ export default function Home() {
       }
 
       const generatedText = (parsed as { spoken_text: string }).spoken_text.trim();
+      if (summaryTextRequestIdRef.current !== requestId) return null;
 
       setAnalysis((prev) => {
         if (!prev) return null;
@@ -348,6 +372,7 @@ export default function Home() {
       setIsSummaryTextLoading(false);
       return generatedText;
     } catch (err: unknown) {
+      if (summaryTextRequestIdRef.current !== requestId) return null;
       setSummaryAudioError(err instanceof Error ? err.message : 'An unexpected error occurred.');
       setIsSummaryTextLoading(false);
       return null;
@@ -593,6 +618,8 @@ export default function Home() {
       }
       abortControllerRef.current?.abort();
       stopSceneAudio();
+      summaryTextRequestIdRef.current += 1;
+      setIsSummaryTextLoading(false);
       summaryAudioAbortRef.current?.abort();
       summaryAudioAbortRef.current = null;
       setIsSummaryAudioLoading(false);
@@ -624,6 +651,8 @@ export default function Home() {
     if (!isYoutubeUrl(trimmed)) return;
     abortControllerRef.current?.abort();
     stopSceneAudio();
+    summaryTextRequestIdRef.current += 1;
+    setIsSummaryTextLoading(false);
     summaryAudioAbortRef.current?.abort();
     summaryAudioAbortRef.current = null;
     setIsSummaryAudioLoading(false);
@@ -651,6 +680,8 @@ export default function Home() {
     // A running analysis belongs to the video that is cleared, so its result must not arrive later.
     abortControllerRef.current?.abort();
     stopSceneAudio();
+    summaryTextRequestIdRef.current += 1;
+    setIsSummaryTextLoading(false);
     summaryAudioAbortRef.current?.abort();
     summaryAudioAbortRef.current = null;
     setIsSummaryAudioLoading(false);
@@ -786,6 +817,7 @@ export default function Home() {
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
       stopSceneAudio(false);
+      summaryTextRequestIdRef.current += 1;
       summaryAudioAbortRef.current?.abort();
       summaryAudioAbortRef.current = null;
     };
@@ -793,11 +825,16 @@ export default function Home() {
 
   /**
    * Handled when the video metadata loads to capture its duration.
+   * Non-finite durations (e.g. WebM recordings without duration headers) are ignored so analysis
+   * falls back to WPM pacing instead of sending `Infinity`.
    * @param event - The generic synthetic React video event.
    * @return Void
    */
   const handleLoadedMetadata = (event: React.SyntheticEvent<HTMLVideoElement>) => {
-    setVideoDurationSeconds(event.currentTarget.duration);
+    const duration = event.currentTarget.duration;
+    setVideoDurationSeconds(
+      typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : null
+    );
   };
 
   /**
@@ -806,6 +843,8 @@ export default function Home() {
    */
   const handleAnalyzeVideo = async () => {
     stopSceneAudio();
+    summaryTextRequestIdRef.current += 1;
+    setIsSummaryTextLoading(false);
     summaryAudioAbortRef.current?.abort();
     summaryAudioAbortRef.current = null;
     setIsSummaryAudioLoading(false);
@@ -825,8 +864,13 @@ export default function Home() {
     abortControllerRef.current = controller;
 
     try {
-      let duration = videoDurationSeconds;
-      if (!duration && playerRef.current) {
+      let duration: number | null =
+        typeof videoDurationSeconds === 'number' &&
+        Number.isFinite(videoDurationSeconds) &&
+        videoDurationSeconds > 0
+          ? videoDurationSeconds
+          : null;
+      if (duration === null && playerRef.current) {
         const candidate =
           typeof playerRef.current.getDuration === 'function'
             ? playerRef.current.getDuration()
@@ -933,10 +977,12 @@ export default function Home() {
     };
 
     try {
+      // Scene descriptions are always generated in English; synthesize them with an English voice
+      // even when the audio description script targets another language.
       const blob = await generateSpeechApi(
         text,
         selectedVoice,
-        selectedLanguage,
+        DEFAULT_LANGUAGE,
         speakingRate,
         controller.signal
       );
@@ -1359,7 +1405,7 @@ export default function Home() {
                         }
                       }}
                       onDuration={(duration: number) => {
-                        if (duration > 0) {
+                        if (Number.isFinite(duration) && duration > 0) {
                           setVideoDurationSeconds(duration);
                         }
                       }}

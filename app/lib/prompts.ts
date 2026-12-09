@@ -57,7 +57,7 @@ export function buildAudioSummaryPrompt({
     typeof videoDurationSeconds === 'number' &&
     Number.isFinite(videoDurationSeconds) &&
     videoDurationSeconds > 0
-      ? Math.round(videoDurationSeconds)
+      ? Math.max(1, Math.round(videoDurationSeconds))
       : Number.NaN;
   const rawWordCount =
     typeof videoDurationSeconds === 'number' &&
@@ -74,7 +74,9 @@ export function buildAudioSummaryPrompt({
     Number.isSafeInteger(roundedDuration)
   ) {
     const targetWordCount = Math.max(1, Math.floor(rawWordCount));
-    finalPrompt += `\n\nIMPORTANT: The audio track summary must be approximately ${roundedDuration} seconds long to match the video length.\nKeep the summary under ${targetWordCount} words. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
+    const secondsLabel = roundedDuration === 1 ? 'second' : 'seconds';
+    const wordsLabel = targetWordCount === 1 ? 'word' : 'words';
+    finalPrompt += `\n\nIMPORTANT: The audio track summary must be approximately ${roundedDuration} ${secondsLabel} long to match the video length.\nKeep the summary under ${targetWordCount} ${wordsLabel}. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
   } else {
     finalPrompt += `\n\nIMPORTANT: Match the audio track summary length to the video duration at roughly ${wordsPerMinute} words per minute. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
   }

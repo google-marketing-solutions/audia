@@ -37,8 +37,8 @@ import {
   isValidAnalysisPayload,
   isYoutubeUrl,
   MAX_UPLOAD_BYTES,
-  normalizeVideoMimeType,
   parseOptionalNumber,
+  resolveVideoMimeType,
   toClientErrorDetails,
   validateVideoUpload,
 } from '@/app/lib/validation';
@@ -159,7 +159,7 @@ export async function analyzeVideoHandler(req: NextRequest) {
       if (uploadError) {
         return NextResponse.json({ error: uploadError }, { status: 400 });
       }
-      uploadedMimeType = normalizeVideoMimeType(uploadedVideo.type);
+      uploadedMimeType = resolveVideoMimeType(uploadedVideo);
     } else {
       console.error('Validation failed: No file or YouTube URL provided.');
       return NextResponse.json(
@@ -335,8 +335,11 @@ export async function analyzeVideoHandler(req: NextRequest) {
       });
 
       const finishReason = response.candidates?.[0]?.finishReason;
+      const blockReason = response.promptFeedback?.blockReason;
       if (finishReason === FinishReason.MAX_TOKENS) {
-        console.error(`Gemini analysis response truncated (finishReason=${finishReason}).`);
+        console.error(
+          `Gemini analysis response truncated (finishReason=${finishReason}, blockReason=${blockReason ?? 'NONE'}).`
+        );
         return NextResponse.json(
           {
             error:
@@ -354,7 +357,7 @@ export async function analyzeVideoHandler(req: NextRequest) {
           {
             error: 'The model returned an invalid analysis response. Please try again.',
             details: toClientErrorDetails(
-              `Invalid JSON returned by Gemini (finishReason=${finishReason ?? 'UNKNOWN'})`,
+              `Invalid JSON returned by Gemini (finishReason=${finishReason ?? 'UNKNOWN'}, blockReason=${blockReason ?? 'NONE'})`,
               parseError
             ),
           },
@@ -367,7 +370,7 @@ export async function analyzeVideoHandler(req: NextRequest) {
           {
             error: 'The model returned an incomplete analysis response. Please try again.',
             details: toClientErrorDetails(
-              `Invalid analysis structure returned by Gemini (finishReason=${finishReason ?? 'UNKNOWN'})`,
+              `Invalid analysis structure returned by Gemini (finishReason=${finishReason ?? 'UNKNOWN'}, blockReason=${blockReason ?? 'NONE'})`,
               new Error('Expected a JSON object with a valid scenes array and audio_track.')
             ),
           },

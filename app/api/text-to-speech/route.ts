@@ -20,13 +20,33 @@ import {NextRequest, NextResponse} from 'next/server';
 import {DEFAULT_LANGUAGE, DEFAULT_SPEAKING_RATE, DEFAULT_VOICE} from '@/app/lib/constants';
 import {mergeWavAudio, splitTextForSpeech} from '@/app/lib/speechChunks';
 import {
+  getTextToSpeechApiEndpoint,
   isSupportedLanguage,
   isSupportedSpeakingRate,
   isSupportedVoice,
   toClientErrorDetails,
 } from '@/app/lib/validation';
 
-const client = new TextToSpeechClient();
+const clientsByEndpoint = new Map<string, TextToSpeechClient>();
+
+/**
+ * Returns a cached TextToSpeechClient configured for the regional endpoint matching `REGION`
+ * (`us-texttospeech.googleapis.com`, `eu-texttospeech.googleapis.com`, or default global).
+ *
+ * @return A configured TextToSpeechClient instance.
+ */
+function getTextToSpeechClient(): TextToSpeechClient {
+  const apiEndpoint = getTextToSpeechApiEndpoint();
+  const cacheKey = apiEndpoint ?? 'default';
+  let cachedClient = clientsByEndpoint.get(cacheKey);
+  if (!cachedClient) {
+    cachedClient = apiEndpoint
+      ? new TextToSpeechClient({ apiEndpoint })
+      : new TextToSpeechClient();
+    clientsByEndpoint.set(cacheKey, cachedClient);
+  }
+  return cachedClient;
+}
 
 /**
  * Longest text accepted for synthesis, in UTF-8 bytes.
@@ -130,6 +150,8 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
         speakingRate,
       },
     };
+
+    const client = getTextToSpeechClient();
 
     // The API limits the text of a single request, so a long script is synthesized chunk by
     // chunk. A text that fits takes one request, and its audio is returned as it was received.

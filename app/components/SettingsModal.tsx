@@ -21,6 +21,7 @@ import {Play, RotateCcw, Settings, Info} from 'react-feather';
 import {generateSpeechApi} from '../lib/api';
 import {
   APP_VERSION,
+  DEFAULT_LANGUAGE,
   DEFAULT_MODEL,
   DEFAULT_SPEAKING_RATE,
   DEFAULT_VOICE,
@@ -30,6 +31,14 @@ import {
   SUPPORTED_MODELS,
   ModelType,
 } from '../lib/constants';
+
+/** Localized voice preview phrases matching the supported BCP-47 languages. */
+const VOICE_PREVIEW_TEMPLATES = new Map<string, (voice: string) => string>([
+  ['en-US', (voice) => `Hello, this is a preview of the ${voice} voice.`],
+  ['es-ES', (voice) => `Hola, esta es una vista previa de la voz ${voice}.`],
+  ['fr-FR', (voice) => `Bonjour, voici un aperçu de la voix ${voice}.`],
+  ['de-DE', (voice) => `Hallo, dies ist eine Vorschau der Stimme ${voice}.`],
+]);
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -182,10 +191,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setIsPreviewLoading(true);
     setPreviewError(null);
     try {
+      const previewTemplate = VOICE_PREVIEW_TEMPLATES.get(initialSettings.language);
+      const previewLanguage = previewTemplate ? initialSettings.language : DEFAULT_LANGUAGE;
+      const defaultTemplate = VOICE_PREVIEW_TEMPLATES.get(DEFAULT_LANGUAGE)!;
+      const previewText = (previewTemplate ?? defaultTemplate)(voice);
       const blob = await generateSpeechApi(
-        `Hello, this is a preview of the ${voice} voice.`,
+        previewText,
         voice,
-        initialSettings.language,
+        previewLanguage,
         speakingRate,
         controller.signal
       );

@@ -10,7 +10,7 @@ Audio descriptions narrate key visual information in a video during natural paus
 
 ### Prerequisites
 
-- **Node.js >= 22** and **npm >= 12** (required to enforce `allowScripts` in `package.json`)
+- **Node.js >= 22.7** and **npm >= 12** (required for `npm test` flags and `allowScripts` enforcement in `package.json`)
 - **[Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install)**
 - A billing-enabled **Google Cloud project**
 
@@ -20,8 +20,8 @@ Copy `configuration.env.template` to `configuration.env` and fill in your settin
 
 - `GCP_PROJECT_ID`: Your Google Cloud project ID.
 - `GCS_BUCKET_NAME`: Cloud Storage bucket used to temporarily stage uploaded videos during analysis.
-- `REGION`: Vertex AI endpoint location. Supported values are `global` (default), `us`, and `eu`. Use `us` or `eu` if you require US or EU data residency; single-region endpoints such as `us-central1` are not supported by the Gemini 4 models the app offers.
-- `CLOUD_RUN_REGION`: Region for Cloud Run, Artifact Registry, and `GCS_BUCKET_NAME` (for example `us-central1`).
+- `REGION`: Vertex AI and Cloud Text-to-Speech endpoint location. Supported values are `global` (default), `us`, and `eu`. Setting `us` or `eu` routes both Vertex AI Gemini and Cloud Text-to-Speech to US or EU multi-regional endpoints; single-region endpoints such as `us-central1` are not supported by the Gemini 4 models the app offers.
+- `CLOUD_RUN_REGION`: Region for Cloud Run, Artifact Registry, and `GCS_BUCKET_NAME` (for example `us-central1`). If you require US or EU data residency, choose a region in the same geography as `REGION` (for example `europe-west4` with `REGION=eu`).
 - `SERVICE_NAME`: Name for the Cloud Run service, Artifact Registry repository, and runtime service account (6–30 lowercase letters, digits, or hyphens, starting with a letter).
 
 ### Run locally
@@ -51,7 +51,7 @@ bash deploy.sh
 
 The deployment script:
 
-- Runs local pre-flight checks (`npm ci`, `npm run lint`, and `npm run build`) before submitting the build.
+- Runs local pre-flight checks (`npm ci`, `npm test`, `npm run lint`, and `npm run build`) before submitting the build.
 - Enables required Google Cloud APIs, builds the container image in Cloud Build, and pushes it to a dedicated regional Artifact Registry repository, with write access scoped to that repository for the project's default Cloud Build service account.
 - Deploys to Cloud Run with `--no-allow-unauthenticated` behind Identity-Aware Proxy (IAP), grants `roles/run.invoker` to the IAP service agent, and grants IAP access only to the deploying principal.
 - Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`, and grants the project's Vertex AI service agent `Storage Object Viewer` on `GCS_BUCKET_NAME` so Gemini can read staged uploads.
