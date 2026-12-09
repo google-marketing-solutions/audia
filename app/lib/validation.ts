@@ -30,12 +30,11 @@
 import {LANGUAGES, SUPPORTED_MODELS, VOICES, type ModelType} from './constants';
 
 /**
- * Maximum accepted upload size. Cloud Run rejects HTTP/1 request bodies above 32 MiB, so larger
- * files would fail in a deployed service anyway. PROXY_MAX_BODY_BYTES in next.config.ts has to
- * cover this size plus the form overhead, otherwise uploads are truncated before they reach the
- * API routes.
+ * Maximum accepted upload size. Cloud Run rejects HTTP/1.1 request bodies above 32 MiB including
+ * multipart boundaries and form fields, so files are capped at 31 MiB to leave 1 MiB of headroom.
+ * PROXY_MAX_BODY_BYTES in next.config.ts covers this size plus FORM_OVERHEAD_BYTES (32 MiB total).
  */
-export const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 31 * 1024 * 1024;
 
 /** Hosts accepted for YouTube video links. */
 const YOUTUBE_HOSTS = new Set([
@@ -45,11 +44,35 @@ const YOUTUBE_HOSTS = new Set([
   'youtu.be',
 ]);
 
-/** Vertex AI locations look like `global`, `us-central1` or `europe-west4`. */
-const VERTEX_LOCATION_PATTERN = /^(global|[a-z]+-[a-z]+[0-9]+)$/;
+/** Supported Vertex AI endpoint locations for Gemini 4 models. */
+export const SUPPORTED_VERTEX_LOCATIONS = new Set(['global', 'us', 'eu']);
 
 /** Default Vertex AI location used for Gemini models. */
 const DEFAULT_VERTEX_LOCATION = 'global';
+
+/**
+ * Video MIME types supported by Vertex AI Gemini, mapped to the canonical MIME type sent to
+ * Cloud Storage and Gemini.
+ */
+const VIDEO_MIME_TYPE_ALIASES = new Map<string, string>([
+  ['video/x-flv', 'video/x-flv'],
+  ['video/flv', 'video/x-flv'],
+  ['video/quicktime', 'video/quicktime'],
+  ['video/mov', 'video/mov'],
+  ['video/mpeg', 'video/mpeg'],
+  ['video/mpg', 'video/mpg'],
+  ['video/mpegps', 'video/mpegps'],
+  ['video/mpegs', 'video/mpegs'],
+  ['video/mp4', 'video/mp4'],
+  ['video/webm', 'video/webm'],
+  ['video/wmv', 'video/wmv'],
+  ['video/x-ms-wmv', 'video/wmv'],
+  ['video/3gpp', 'video/3gpp'],
+]);
+
+/** Value for the file input `accept` attribute matching the supported video formats. */
+export const SUPPORTED_VIDEO_ACCEPT =
+  'video/mp4,video/webm,video/quicktime,video/mpeg,video/x-flv,video/wmv,video/x-ms-wmv,video/3gpp,.mp4,.webm,.mov,.mpeg,.mpg,.flv,.wmv,.3gp,.3gpp';
 
 /** Slowest speaking rate Cloud Text-to-Speech accepts. */
 const MIN_SPEAKING_RATE = 0.25;
@@ -107,7 +130,12 @@ export function isSupportedLanguage(value: unknown): value is string {
  * @return True if the value is a number within the accepted range.
  */
 export function isSupportedSpeakingRate(value: unknown): value is number {
-  return typeof value === 'number' && value >= MIN_SPEAKING_RATE && value <= MAX_SPEAKING_RATE;
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= MIN_SPEAKING_RATE &&
+    value <= MAX_SPEAKING_RATE
+  );
 }
 
 /**
@@ -158,19 +186,52 @@ export function isYoutubeUrl(value: unknown): value is string {
 }
 
 /**
+ * Parses an optional numeric form field.
+ *
+ * Omitted or blank values return `undefined` so callers can apply a default. Provided non-numeric
+ * or non-string entries return `NaN` so downstream range validators reject them consistently with
+ * HTTP 400 rather than silently falling back to defaults.
+ *
+ * @param entry - The raw FormDataEntryValue.
+ * @return A finite number if numeric, `undefined` if omitted/blank, or `NaN` if malformed.
+ */
+export function parseOptionalNumber(entry: FormDataEntryValue | null): number | undefined {
+  if (entry === null) return undefined;
+  if (typeof entry !== 'string') return Number.NaN;
+  const trimmed = entry.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+/**
+ * Returns the canonical Vertex AI video MIME type for a browser-supplied type string, or null if
+ * the format is not supported by Gemini video understanding.
+ *
+ * @param mimeType - Raw MIME type string (optionally with parameters such as codecs).
+ * @return The canonical supported MIME type, or null if unsupported.
+ */
+export function normalizeVideoMimeType(mimeType: string): string | null {
+  const normalized = mimeType.split(';', 1)[0].trim().toLowerCase();
+  return VIDEO_MIME_TYPE_ALIASES.get(normalized) ?? null;
+}
+
+/**
  * Returns the Vertex AI location from the server configuration.
  *
  * The location becomes part of the API hostname, so it is never taken from a request and is
- * validated even though it comes from the operator's configuration.
+ * validated against the locations serving Gemini 4 models (`global`, `us`, `eu`).
  *
  * @return The configured location, or `global` if it is unset.
- * @throws Error if the configured location is malformed.
+ * @throws Error if the configured location is unsupported.
  */
 export function getVertexLocation(): string {
   const configured = process.env.REGION;
   if (!configured || configured === 'undefined') return DEFAULT_VERTEX_LOCATION;
-  if (!VERTEX_LOCATION_PATTERN.test(configured)) {
-    throw new Error('REGION is not a valid Vertex AI location. Please check configuration.env.');
+  if (!SUPPORTED_VERTEX_LOCATIONS.has(configured)) {
+    throw new Error(
+      'REGION must be one of: global, us, or eu. Please check configuration.env.'
+    );
   }
   return configured;
 }
@@ -182,11 +243,67 @@ export function getVertexLocation(): string {
  * @return An error message, or null if the file is acceptable.
  */
 export function validateVideoUpload(file: File): string | null {
-  if (!file.type.startsWith('video/')) return 'Only video files are supported.';
+  if (!normalizeVideoMimeType(file.type)) {
+    return 'Unsupported video format. Supported formats are MP4, WebM, QuickTime (MOV), MPEG, FLV, WMV, and 3GPP.';
+  }
   if (file.size > MAX_UPLOAD_BYTES) {
     return `The video exceeds the maximum upload size of ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB.`;
   }
   return null;
+}
+
+/** Validated shape of a single scene returned by the video analysis endpoint. */
+export interface ValidatedScene {
+  start: number;
+  end: number;
+  description: string;
+  visibleText: string;
+  spokenText: string;
+}
+
+/** Validated shape of the parsed analysis object returned by Gemini. */
+export interface ValidatedAnalysisPayload {
+  scenes: ValidatedScene[];
+  audio_track: {
+    description: string;
+    language?: string;
+    voice?: string;
+    speakingRate?: number;
+    [key: string]: unknown;
+  };
+}
+
+/**
+ * Checks that a parsed Gemini response has the expected scene breakdown and audio track structure
+ * before it is returned to the client.
+ *
+ * @param value - The parsed JSON value.
+ * @return True if `value` contains a valid `scenes` array and `audio_track.description` string.
+ */
+export function isValidAnalysisPayload(value: unknown): value is ValidatedAnalysisPayload {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  if (!Array.isArray(candidate.scenes)) return false;
+  for (const scene of candidate.scenes) {
+    if (typeof scene !== 'object' || scene === null || Array.isArray(scene)) return false;
+    const s = scene as Record<string, unknown>;
+    if (
+      typeof s.start !== 'number' ||
+      !Number.isFinite(s.start) ||
+      typeof s.end !== 'number' ||
+      !Number.isFinite(s.end) ||
+      typeof s.description !== 'string' ||
+      typeof s.visibleText !== 'string' ||
+      typeof s.spokenText !== 'string'
+    ) {
+      return false;
+    }
+  }
+  const audioTrack = candidate.audio_track;
+  if (typeof audioTrack !== 'object' || audioTrack === null || Array.isArray(audioTrack)) {
+    return false;
+  }
+  return typeof (audioTrack as Record<string, unknown>).description === 'string';
 }
 
 /**

@@ -30,10 +30,11 @@ const SECURITY_HEADERS = [
  *
  * proxy.ts runs for every API request, and Next.js keeps only the first 10 MB of a request body
  * that passes a proxy unless this limit is raised. Larger video uploads would arrive truncated
- * and fail to parse. The value has to cover MAX_UPLOAD_BYTES from app/lib/validation.ts plus the
- * FORM_OVERHEAD_BYTES allowance of app/api/analyze/route.ts, so keep them in sync.
+ * and fail to parse. The value covers MAX_UPLOAD_BYTES (31 MiB) from app/lib/validation.ts plus
+ * the FORM_OVERHEAD_BYTES (1 MiB) allowance of app/api/analyze/route.ts, fitting within Cloud
+ * Run's 32 MiB HTTP/1.1 request body limit.
  */
-const PROXY_MAX_BODY_BYTES = 33 * 1024 * 1024;
+const PROXY_MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 const nextConfig: NextConfig = {
   // Values listed here are inlined into the client and server bundles at build time. Server-side

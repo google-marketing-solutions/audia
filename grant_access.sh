@@ -34,6 +34,12 @@ if [[ -f configuration.env ]]; then
   set +a
 fi
 
+if [[ -n "${IAP_MEMBERS:-}" ]]; then
+  echo "Warning: IAP_MEMBERS in configuration.env is no longer used and was ignored."
+  echo "         Existing IAP bindings are unchanged. Grant access to additional principals with"
+  echo "         'gcloud iap web add-iam-policy-binding' (see README.md)."
+fi
+
 if [[ -z "${GCP_PROJECT_ID:-}" ]] || [[ -z "${SERVICE_NAME:-}" ]] || [[ -z "${CLOUD_RUN_REGION:-}" ]]; then
   echo "Error: Please set GCP_PROJECT_ID, SERVICE_NAME and CLOUD_RUN_REGION in configuration.env"
   exit 1

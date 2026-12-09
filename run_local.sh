@@ -13,6 +13,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
 # Exports all configuration.env variables so the Next.js dev server can read them.
 if [[ -f configuration.env ]]; then
   set -a

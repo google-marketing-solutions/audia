@@ -51,17 +51,36 @@ export function buildAudioSummaryPrompt({
   summaryInstructions,
 }: AudioSummaryPromptOptions): string {
   const basePrompt = audioSummaryPrompt.trim() || DEFAULT_AUDIO_SUMMARY_PROMPT;
-  let finalPrompt = basePrompt.replace('{{MAX_SYNC_OFFSET}}', maxSyncOffset.toString());
+  let finalPrompt = basePrompt.replaceAll('{{MAX_SYNC_OFFSET}}', maxSyncOffset.toString());
 
-  if (typeof videoDurationSeconds === 'number' && Number.isFinite(videoDurationSeconds) && videoDurationSeconds > 0) {
-    const targetWordCount = Math.max(1, Math.floor(videoDurationSeconds * (wordsPerMinute / 60)));
-    finalPrompt += `\n\nIMPORTANT: The audio track summary must be approximately ${Math.round(videoDurationSeconds)} seconds long to match the video length.\nKeep the summary under ${targetWordCount} words. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
+  const roundedDuration =
+    typeof videoDurationSeconds === 'number' &&
+    Number.isFinite(videoDurationSeconds) &&
+    videoDurationSeconds > 0
+      ? Math.round(videoDurationSeconds)
+      : Number.NaN;
+  const rawWordCount =
+    typeof videoDurationSeconds === 'number' &&
+    Number.isFinite(videoDurationSeconds) &&
+    videoDurationSeconds > 0 &&
+    Number.isFinite(wordsPerMinute) &&
+    wordsPerMinute > 0
+      ? videoDurationSeconds * (wordsPerMinute / 60)
+      : Number.NaN;
+
+  if (
+    Number.isFinite(rawWordCount) &&
+    rawWordCount <= Number.MAX_SAFE_INTEGER &&
+    Number.isSafeInteger(roundedDuration)
+  ) {
+    const targetWordCount = Math.max(1, Math.floor(rawWordCount));
+    finalPrompt += `\n\nIMPORTANT: The audio track summary must be approximately ${roundedDuration} seconds long to match the video length.\nKeep the summary under ${targetWordCount} words. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
   } else {
     finalPrompt += `\n\nIMPORTANT: Match the audio track summary length to the video duration at roughly ${wordsPerMinute} words per minute. Do NOT speak over existing dialogue; insert concise voiceover descriptions only during natural pauses in speech.`;
   }
 
   const languageName = LANGUAGES.find(l => l.code === language)?.name || language;
-  finalPrompt += `\n\nIMPORTANT: Please provide the response in ${languageName}.`;
+  finalPrompt += `\n\nIMPORTANT: Write only the audio description script in ${languageName}.`;
 
   if (summaryInstructions?.trim()) {
     finalPrompt += `\n\nAdditional Instructions: ${summaryInstructions.trim()}`;

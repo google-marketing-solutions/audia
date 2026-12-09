@@ -65,11 +65,15 @@ gcloud services enable \
   storage.googleapis.com \
   --project="$PROJECT_ID"
 
-echo "Ensuring IAP service identity exists..."
+echo "Ensuring IAP and Vertex AI service identities exist..."
 gcloud beta services identity create \
   --service=iap.googleapis.com \
   --project="$PROJECT_ID" \
   --quiet > /dev/null 2>&1 || echo "Warning: Could not verify IAP service identity; continuing..."
+gcloud beta services identity create \
+  --service=aiplatform.googleapis.com \
+  --project="$PROJECT_ID" \
+  --quiet > /dev/null 2>&1 || echo "Warning: Could not verify Vertex AI service identity; continuing..."
 
 PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format="value(projectNumber)")
 if [[ -z "$PROJECT_NUMBER" ]]; then
@@ -156,6 +160,14 @@ gcloud storage buckets add-iam-policy-binding "$BUCKET_URL" \
     --project="$PROJECT_ID" \
     --member="serviceAccount:$SERVICE_ACCOUNT_EMAIL" \
     --role="roles/storage.objectAdmin" > /dev/null
+
+# Vertex AI reads staged uploads from Cloud Storage as the project's Vertex AI service agent.
+VERTEX_AI_SERVICE_AGENT="service-${PROJECT_NUMBER}@gcp-sa-aiplatform.iam.gserviceaccount.com"
+echo "Granting 'Storage Object Viewer' on $BUCKET_URL to Vertex AI service agent ($VERTEX_AI_SERVICE_AGENT)..."
+gcloud storage buckets add-iam-policy-binding "$BUCKET_URL" \
+    --project="$PROJECT_ID" \
+    --member="serviceAccount:$VERTEX_AI_SERVICE_AGENT" \
+    --role="roles/storage.objectViewer" > /dev/null
 
 # Uploaded videos are deleted right after analysis. The lifecycle rule removes anything left
 # behind (for example if an instance is shut down mid-request) after one day. Existing lifecycle

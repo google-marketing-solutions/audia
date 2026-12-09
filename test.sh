@@ -34,26 +34,39 @@ echo "This endpoint analyzes the video with Vertex AI Gemini in a single call."
 PROMPT="Analyze this video and identify distinct scenes. For each scene, describe the visual content, any text visible on screen, and the spoken words."
 MODEL="gemini-4-hydrogen"
 
-curl -s -X POST "${BASE_URL}/api/analyze" \
+HTTP_STATUS=$(curl -sS -w '%{http_code}' -X POST "${BASE_URL}/api/analyze" \
   -F "file=@\"${VIDEO}\";type=video/mp4" \
   -F "prompt=$PROMPT" \
   -F "model=$MODEL" \
-  -o analyze_result_tmp.json
+  -o analyze_result_tmp.json) || {
+  echo "Error: curl request to ${BASE_URL}/api/analyze failed."
+  rm -f analyze_result_tmp.json
+  exit 1
+}
 
 echo ""
 if [ -s analyze_result_tmp.json ]; then
   # Use python to format the JSON to avoid any shell interpretation bugs
   if python3 -c 'import sys, json; print(json.dumps(json.load(sys.stdin), indent=4))' < analyze_result_tmp.json > analyze_result.json; then
-    rm analyze_result_tmp.json
-    echo "Done! Result saved to analyze_result.json."
-    echo "Here is a preview of the final analysis output:"
-    head -n 50 analyze_result.json
+    rm -f analyze_result_tmp.json
+    if [[ "$HTTP_STATUS" =~ ^2[0-9]{2}$ ]]; then
+      echo "Done! Result saved to analyze_result.json (HTTP ${HTTP_STATUS})."
+      echo "Here is a preview of the final analysis output:"
+      head -n 50 analyze_result.json
+    else
+      echo "Error: /api/analyze returned HTTP ${HTTP_STATUS}. Response saved to analyze_result.json:"
+      cat analyze_result.json
+      exit 1
+    fi
   else
-    echo "Error formatting JSON. The raw response was:"
+    echo "Error formatting JSON (HTTP ${HTTP_STATUS}). The raw response was:"
     cat analyze_result_tmp.json
     mv analyze_result_tmp.json analyze_result.json
+    exit 1
   fi
 else
-  echo "Error: analyze_result_tmp.json is empty or was not created."
+  echo "Error: analyze_result_tmp.json is empty or was not created (HTTP ${HTTP_STATUS})."
   echo "Check your Next.js server logs for any errors."
+  rm -f analyze_result_tmp.json
+  exit 1
 fi

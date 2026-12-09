@@ -10,7 +10,7 @@ Audio descriptions narrate key visual information in a video during natural paus
 
 ### Prerequisites
 
-- **Node.js >= 22** and **npm >= 11** (required to enforce `allowScripts` in `package.json`)
+- **Node.js >= 22** and **npm >= 12** (required to enforce `allowScripts` in `package.json`)
 - **[Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install)**
 - A billing-enabled **Google Cloud project**
 
@@ -20,7 +20,7 @@ Copy `configuration.env.template` to `configuration.env` and fill in your settin
 
 - `GCP_PROJECT_ID`: Your Google Cloud project ID.
 - `GCS_BUCKET_NAME`: Cloud Storage bucket used to temporarily stage uploaded videos during analysis.
-- `REGION`: Vertex AI endpoint location. Keep the default `global`. It is the only supported value, because the Gemini models the app offers are not served on regional endpoints such as `us-central1`.
+- `REGION`: Vertex AI endpoint location. Supported values are `global` (default), `us`, and `eu`. Use `us` or `eu` if you require US or EU data residency; single-region endpoints such as `us-central1` are not supported by the Gemini 4 models the app offers.
 - `CLOUD_RUN_REGION`: Region for Cloud Run, Artifact Registry, and `GCS_BUCKET_NAME` (for example `us-central1`).
 - `SERVICE_NAME`: Name for the Cloud Run service, Artifact Registry repository, and runtime service account (6–30 lowercase letters, digits, or hyphens, starting with a letter).
 
@@ -54,7 +54,7 @@ The deployment script:
 - Runs local pre-flight checks (`npm ci`, `npm run lint`, and `npm run build`) before submitting the build.
 - Enables required Google Cloud APIs, builds the container image in Cloud Build, and pushes it to a dedicated regional Artifact Registry repository, with write access scoped to that repository for the project's default Cloud Build service account.
 - Deploys to Cloud Run with `--no-allow-unauthenticated` behind Identity-Aware Proxy (IAP), grants `roles/run.invoker` to the IAP service agent, and grants IAP access only to the deploying principal.
-- Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`.
+- Runs the service as a dedicated service account with `Vertex AI User` and `Logs Writer` on the project and `Storage Object Admin` only on `GCS_BUCKET_NAME`, and grants the project's Vertex AI service agent `Storage Object Viewer` on `GCS_BUCKET_NAME` so Gemini can read staged uploads.
 - Creates `GCS_BUCKET_NAME` if needed, with uniform bucket-level access, public access prevention, and a lifecycle rule that deletes leftover objects under `uploads/` after one day (existing bucket lifecycle rules are left unchanged). Uploaded videos are deleted right after analysis.
 
 **Projects outside an organization:** if the project is not inside a Google Cloud organization, the `gcloud run deploy --iap` call in `deploy.sh` warns that IAP may require initial setup via the Cloud Console. In that case, use the Cloud Run UI to enable IAP for the first time in the project (see the [Cloud Run documentation](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run#custom-oauth-client)).
@@ -70,8 +70,6 @@ gcloud iap web add-iam-policy-binding \
   --member=<MEMBER> \
   --role=roles/iap.httpsResourceAccessor
 ```
-
-**Upgrading an existing deployment:** earlier internal versions granted `Storage Object Admin` on the whole project. `setup.sh` prints the command to remove that binding if it still exists.
 
 ## Security
 

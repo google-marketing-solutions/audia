@@ -40,6 +40,47 @@ const client = new TextToSpeechClient();
  */
 const MAX_TEXT_BYTES = 25000;
 
+/** Size of each chunk written to the streaming WAV response. */
+const STREAM_CHUNK_BYTES = 64 * 1024;
+
+/** Status of a request whose client disconnected before the response was ready. */
+const CLIENT_CLOSED_REQUEST = 499;
+
+/**
+ * Builds the response for a request whose client has disconnected so cancelled synthesis calls
+ * are not logged or returned as server errors.
+ *
+ * @return An empty 499 response.
+ */
+function clientClosedResponse() {
+  console.log('Client disconnected, speech synthesis stopped.');
+  return new NextResponse(null, { status: CLIENT_CLOSED_REQUEST });
+}
+
+/**
+ * Streams a WAV buffer in chunks without setting `Content-Length`, enabling HTTP/1.1 chunked
+ * transfer encoding so long synthesized tracks can exceed Cloud Run's 32 MiB unchunked response
+ * limit.
+ *
+ * @param buffer - Complete WAV audio bytes to stream.
+ * @return A ReadableStream yielding views of `buffer`.
+ */
+function createAudioStream(buffer: Buffer): ReadableStream<Uint8Array> {
+  const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + STREAM_CHUNK_BYTES, bytes.byteLength);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+  });
+}
+
 /**
  * Handles POST requests to synthesize speech from text using the Google Cloud Text-to-Speech API.
  *
@@ -59,7 +100,8 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
     const language: unknown = body.language || DEFAULT_LANGUAGE;
     const speakingRate: unknown = body.speakingRate ?? DEFAULT_SPEAKING_RATE;
 
-    if (typeof text !== 'string' || !text) {
+    const trimmedText = typeof text === 'string' ? text.trim() : '';
+    if (typeof text !== 'string' || !trimmedText) {
       return NextResponse.json({ error: 'Text is required.' }, { status: 400 });
     }
     if (Buffer.byteLength(text) > MAX_TEXT_BYTES) {
@@ -92,8 +134,10 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
     // The API limits the text of a single request, so a long script is synthesized chunk by
     // chunk. A text that fits takes one request, and its audio is returned as it was received.
     const audioParts: Buffer[] = [];
-    for (const chunk of splitTextForSpeech(text)) {
+    for (const chunk of splitTextForSpeech(trimmedText)) {
+      if (req.signal.aborted) return clientClosedResponse();
       const [response] = await client.synthesizeSpeech({ ...request, input: { text: chunk } });
+      if (req.signal.aborted) return clientClosedResponse();
       const audioContent = response.audioContent;
 
       if (!audioContent) {
@@ -101,24 +145,27 @@ export async function synthesizeSpeechHandler(req: NextRequest) {
       }
 
       // audioContent can be a string (base64) or Uint8Array
-      // We need to return it as a Blob or Buffer
       if (typeof audioContent === 'string') {
         audioParts.push(Buffer.from(audioContent, 'base64'));
       } else {
         audioParts.push(Buffer.from(audioContent));
       }
     }
+    if (req.signal.aborted) return clientClosedResponse();
     const audioBuffer = audioParts.length === 1 ? audioParts[0] : mergeWavAudio(audioParts);
 
-    return new NextResponse(new Blob([new Uint8Array(audioBuffer)]), {
+    // Omitting Content-Length lets Node stream the response with chunked transfer encoding,
+    // avoiding Cloud Run's 32 MiB limit on unchunked HTTP/1.1 responses.
+    return new NextResponse(createAudioStream(audioBuffer), {
       status: 200,
       headers: {
         'Content-Type': 'audio/wav',
-        'Content-Length': audioBuffer.length.toString(),
+        'Cache-Control': 'no-store',
       },
     });
 
   } catch (error) {
+    if (req.signal.aborted) return clientClosedResponse();
     return NextResponse.json(
       {
         error: 'Error generating audio.',

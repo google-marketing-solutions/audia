@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+import {isValidAnalysisPayload, type ValidatedAnalysisPayload} from './validation';
+
 /**
  * Error reported by a backend endpoint, with the optional developer details of its payload.
  */
@@ -61,7 +63,7 @@ async function toApiError(response: Response, fallbackMessage: string): Promise<
  * Response returned by the video analysis endpoint.
  */
 export interface AnalyzeVideoResponse {
-  analysis: unknown;
+  analysis: ValidatedAnalysisPayload;
 }
 
 /**
@@ -71,6 +73,7 @@ export interface AnalyzeVideoResponse {
  * @param voice - The name of the voice to use.
  * @param language - The language code (e.g., 'en-US').
  * @param speakingRate - The speed of the synthesized speech.
+ * @param signal - Optional AbortSignal to cancel the fetch request.
  * @return A promise that resolves to a Blob containing the audio data.
  * @throws ApiError if the server answers with an error status.
  */
@@ -78,12 +81,14 @@ export async function generateSpeechApi(
   text: string,
   voice: string,
   language: string,
-  speakingRate: number
+  speakingRate: number,
+  signal?: AbortSignal
 ): Promise<Blob> {
   const response = await fetch('/api/text-to-speech', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice, language, speakingRate }),
+    signal,
   });
 
   if (!response.ok) {
@@ -160,8 +165,29 @@ export async function analyzeVideoApi(
     throw await toApiError(response, 'Error analyzing video');
   }
 
-  const data = await response.json();
+  let data: unknown = null;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw error;
+    }
+  }
+  let rawAnalysis =
+    data && typeof data === 'object' && 'analysis' in data
+      ? (data as { analysis: unknown }).analysis
+      : null;
+  if (typeof rawAnalysis === 'string') {
+    try {
+      rawAnalysis = JSON.parse(rawAnalysis);
+    } catch {
+      throw new ApiError('The server returned an invalid analysis response. Please try again.');
+    }
+  }
+  if (!isValidAnalysisPayload(rawAnalysis)) {
+    throw new ApiError('The server returned an incomplete analysis response. Please try again.');
+  }
   return {
-    analysis: typeof data.analysis === 'string' ? JSON.parse(data.analysis) : data.analysis,
+    analysis: rawAnalysis,
   };
 }

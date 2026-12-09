@@ -16,12 +16,14 @@
  */
 
 import {AnimatePresence, motion} from 'framer-motion';
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {Play, RotateCcw, Settings, Info} from 'react-feather';
+import {generateSpeechApi} from '../lib/api';
 import {
   APP_VERSION,
   DEFAULT_MODEL,
   DEFAULT_SPEAKING_RATE,
+  DEFAULT_VOICE,
   DEFAULT_WORDS_PER_MINUTE,
   DEFAULT_MAX_SYNC_OFFSET,
   MODEL_LABELS,
@@ -62,6 +64,16 @@ interface SettingsModalProps {
   highlightModel?: boolean;
 }
 
+/** Checks whether an error represents an aborted fetch or media playback request. */
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 /**
  * SettingsModal provides a dialog where users can configure the AI models, prompts,
  * and voice settings used in the application.
@@ -77,7 +89,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   defaultPrompt,
   defaultAudioSummaryPrompt,
   defaultModel = DEFAULT_MODEL,
-  defaultVoice = 'Algenib',
+  defaultVoice = DEFAULT_VOICE,
   defaultSpeakingRate = DEFAULT_SPEAKING_RATE,
   defaultWordsPerMinute = DEFAULT_WORDS_PER_MINUTE,
   defaultMaxSyncOffset = DEFAULT_MAX_SYNC_OFFSET,
@@ -99,17 +111,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     initialSettings.maxSyncOffset
   );
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewAudioUrlRef = useRef<string | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
 
-  // Cleanup preview audio on unmount
+  const stopPreviewAudio = useCallback((resetLoading = false) => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    if (previewAudioRef.current) {
+      const audio = previewAudioRef.current;
+      previewAudioRef.current = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onpause = null;
+      audio.pause();
+    }
+    if (previewAudioUrlRef.current) {
+      URL.revokeObjectURL(previewAudioUrlRef.current);
+      previewAudioUrlRef.current = null;
+    }
+    if (resetLoading) {
+      setIsPreviewLoading(false);
+    }
+  }, []);
+
+  // Cleanup preview audio, in-flight request, and blob URL on unmount
   useEffect(() => {
     return () => {
-      if (previewAudioRef.current) {
-        previewAudioRef.current.pause();
-        previewAudioRef.current = null;
-      }
+      stopPreviewAudio();
     };
-  }, []);
+  }, [stopPreviewAudio]);
 
   // Handle ESC key to close and Enter to save
   useEffect(() => {
@@ -144,42 +176,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, onClose, onSave, prompt, audioSummaryPrompt, model, voice, speakingRate, wordsPerMinute, maxSyncOffset]);
 
   const handlePreviewVoice = async () => {
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      previewAudioRef.current = null;
-    }
+    stopPreviewAudio();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     setIsPreviewLoading(true);
+    setPreviewError(null);
     try {
-      const response = await fetch('/api/text-to-speech', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: `Hello, this is a preview of the ${voice} voice.`,
-          voice,
-          language: initialSettings.language,
-          speakingRate,
-        }),
-      });
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        previewAudioRef.current = audio;
-        audio.play().catch(err => {
-          if (err.name !== 'AbortError') {
-            console.error('Error playing preview:', err);
-          }
-        });
-        audio.onended = () => {
+      const blob = await generateSpeechApi(
+        `Hello, this is a preview of the ${voice} voice.`,
+        voice,
+        initialSettings.language,
+        speakingRate,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      previewAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      let cleanedUp = false;
+      const cleanupPreview = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.onpause = null;
+        if (previewAbortRef.current === controller) {
+          previewAbortRef.current = null;
+        }
+        if (previewAudioUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          previewAudioUrlRef.current = null;
+        }
+        if (previewAudioRef.current === audio) {
           previewAudioRef.current = null;
-          setIsPreviewLoading(false);
-        };
-      } else {
-        console.error('Failed to generate preview audio');
-        setIsPreviewLoading(false);
-      }
+          if (!controller.signal.aborted) {
+            setIsPreviewLoading(false);
+          }
+        }
+      };
+      audio.onended = cleanupPreview;
+      audio.onpause = cleanupPreview;
+      audio.onerror = () => {
+        if (!controller.signal.aborted) {
+          setPreviewError('Failed to play preview audio.');
+        }
+        cleanupPreview();
+      };
+      audio.play().catch(err => {
+        if (!controller.signal.aborted && !isAbortError(err)) {
+          setPreviewError(err instanceof Error ? err.message : 'Error playing preview audio.');
+        }
+        cleanupPreview();
+      });
     } catch (err) {
-      console.error('Error generating preview audio', err);
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
+      if (controller.signal.aborted || isAbortError(err)) return;
+      setPreviewError(err instanceof Error ? err.message : 'Failed to generate preview audio.');
       setIsPreviewLoading(false);
     }
   };
@@ -278,7 +333,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <select
                       className="w-full bg-[var(--bg-surface)] border border-[var(--card-border)] rounded-lg p-3 text-sm outline-none focus:border-[var(--primary)]"
                       value={voice}
-                      onChange={e => setVoice(e.target.value)}
+                      onChange={e => {
+                        stopPreviewAudio(true);
+                        setVoice(e.target.value);
+                        setPreviewError(null);
+                      }}
                     >
                       {voices.map(v => (
                         <option key={v.name} value={v.name}>
@@ -298,6 +357,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
                     </button>
                   </div>
+                  {previewError && (
+                    <p className="text-xs text-red-500 mt-1.5">{previewError}</p>
+                  )}
                 </div>
 
                 <div className="md:col-span-2">
@@ -379,6 +441,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex justify-between items-center mt-8 pt-4 border-t border-[var(--card-border)]">
               <button
                 onClick={() => {
+                  stopPreviewAudio(true);
                   setPrompt(defaultPrompt);
                   setAudioSummaryPrompt(defaultAudioSummaryPrompt);
                   setModel(defaultModel);
@@ -386,6 +449,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setSpeakingRate(defaultSpeakingRate);
                   setWordsPerMinute(defaultWordsPerMinute);
                   setMaxSyncOffset(defaultMaxSyncOffset);
+                  setPreviewError(null);
                 }}
                 className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--primary)] transition-colors"
               >

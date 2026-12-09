@@ -76,7 +76,7 @@ SERVICE_ACCOUNT_EMAIL="${SERVICE_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com
 
 # Deploy the image to Google Cloud Run.
 # Only pass the runtime variables read by the server; increased memory and timeout cover
-# 32 MiB video upload buffering and Gemini video analysis calls.
+# up to 31 MiB video upload buffering (within Cloud Run's 32 MiB limit) and Gemini analysis calls.
 gcloud run deploy "$SERVICE_NAME" \
   --project="$GCP_PROJECT_ID" \
   --image="$IMAGE_NAME" \

@@ -6,12 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint . && tsc --noEmit"
+    "lint": "eslint . && tsc --noEmit",
+    "test": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/ts-loader.mjs --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@google-cloud/storage": "^7.21.0",
     "@google-cloud/text-to-speech": "^7.2.0",
-    "@google/genai": "^1.27.0",
+    "@google/genai": "^3.8.0",
     "clsx": "^2.1.1",
     "framer-motion": "^12.23.25",
     "next": "^16.0.7",

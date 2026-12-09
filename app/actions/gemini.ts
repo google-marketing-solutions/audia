@@ -17,7 +17,7 @@
 
 "use server";
 
-import {GoogleGenAI} from '@google/genai';
+import {FinishReason, GoogleGenAI, ThinkingLevel} from '@google/genai';
 import {getVertexLocation, isSupportedModel, toClientErrorDetails} from '@/app/lib/validation';
 
 /**
@@ -56,7 +56,12 @@ export async function generateContentAction(
       location: getVertexLocation(),
     });
 
-    const config: Record<string, unknown> = {};
+    const config: Record<string, unknown> = {
+      thinkingConfig: {
+        includeThoughts: false,
+        thinkingLevel: ThinkingLevel.MEDIUM,
+      },
+    };
     if (schema) {
       config.responseMimeType = "application/json";
       config.responseSchema = schema;
@@ -65,8 +70,26 @@ export async function generateContentAction(
     const response = await ai.models.generateContent({
       model,
       contents: prompt,
-      ...(Object.keys(config).length > 0 && { config }),
+      config,
     });
+
+    const finishReason = response.candidates?.[0]?.finishReason;
+    if (finishReason === FinishReason.MAX_TOKENS) {
+      console.error(`Gemini response truncated in generateContentAction (finishReason=${finishReason}).`);
+      return {
+        error:
+          'The generated summary was truncated because it exceeded the model output limit. Try shorter instructions or a shorter video.',
+      };
+    }
+
+    if (!response.text?.trim()) {
+      console.error(
+        `Gemini returned an empty response in generateContentAction (finishReason=${finishReason ?? 'UNKNOWN'}).`
+      );
+      return {
+        error: 'The model did not return a response. Please try again.',
+      };
+    }
 
     return {
       text: response.text,

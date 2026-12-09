@@ -73,7 +73,33 @@ import {
 } from './lib/constants';
 import {buildAudioSummaryPrompt} from './lib/prompts';
 import {cn} from './lib/utils';
-import {validateVideoUpload} from './lib/validation';
+import {
+  isSupportedLanguage,
+  isSupportedMaxSyncOffset,
+  isSupportedSpeakingRate,
+  isSupportedVoice,
+  isSupportedWordsPerMinute,
+  isYoutubeUrl,
+  SUPPORTED_VIDEO_ACCEPT,
+  validateVideoUpload,
+} from './lib/validation';
+
+/** Checks whether a scene text field carries actual content rather than an empty/None sentinel. */
+function hasSceneText(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized !== '' && normalized !== 'none';
+}
+
+/** Checks whether an error represents an aborted fetch or media playback request. */
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
 
 /** Error message and optional developer details displayed in the UI. */
 export interface ErrorState {
@@ -171,6 +197,10 @@ export default function Home() {
   const [playingScene, setPlayingScene] = useState<number | null>(null);
   const [isAudioLoading, setIsAudioLoading] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sceneAudioUrlRef = useRef<string | null>(null);
+  const sceneAudioAbortRef = useRef<AbortController | null>(null);
+  const sceneAudioRequestIdRef = useRef(0);
+  const summaryAudioAbortRef = useRef<AbortController | null>(null);
   const playerRef = useRef<VideoPlayerElement | null>(null);
   const sceneRefs = useRef<Array<HTMLDivElement | null>>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -202,6 +232,32 @@ export default function Home() {
   const attachSyncVideo = useCallback((element: HTMLVideoElement | null) => {
     syncVideoRef.current = element;
     if (element) element.volume = SYNC_ORIGINAL_VIDEO_VOLUME;
+  }, []);
+
+  /**
+   * Stops any active or in-flight scene audio playback and revokes its blob URL.
+   *
+   * @param resetState - Whether to reset playback and loading UI state.
+   */
+  const stopSceneAudio = useCallback((resetState = true) => {
+    sceneAudioRequestIdRef.current += 1;
+    sceneAudioAbortRef.current?.abort();
+    sceneAudioAbortRef.current = null;
+    if (audioRef.current) {
+      const audio = audioRef.current;
+      audioRef.current = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+    }
+    if (sceneAudioUrlRef.current) {
+      URL.revokeObjectURL(sceneAudioUrlRef.current);
+      sceneAudioUrlRef.current = null;
+    }
+    if (resetState) {
+      setPlayingScene(null);
+      setIsAudioLoading(null);
+    }
   }, []);
 
   /**
@@ -251,16 +307,28 @@ export default function Home() {
 
       const response = await generateContentAction(fullPrompt, selectedModel, responseSchema);
       if (response.error) throw new Error(response.error);
-      let generatedText = response.text || "";
-
-      try {
-        const parsed = JSON.parse(generatedText);
-        if (parsed.spoken_text) {
-          generatedText = parsed.spoken_text;
-        }
-      } catch (e) {
-        console.warn("Failed to parse JSON response:", e);
+      if (typeof response.text !== 'string' || !response.text.trim()) {
+        throw new Error('The model returned an empty summary response. Please try again.');
       }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(response.text);
+      } catch {
+        throw new Error('The model returned an invalid summary response. Please try again.');
+      }
+
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        Array.isArray(parsed) ||
+        typeof (parsed as { spoken_text?: unknown }).spoken_text !== 'string' ||
+        !(parsed as { spoken_text: string }).spoken_text.trim()
+      ) {
+        throw new Error('The model returned an incomplete summary response. Please try again.');
+      }
+
+      const generatedText = (parsed as { spoken_text: string }).spoken_text.trim();
 
       setAnalysis((prev) => {
         if (!prev) return null;
@@ -293,33 +361,44 @@ export default function Home() {
    * @return A promise that resolves when the generation is complete.
    */
   const generateSummaryAudio = useCallback(async (textOverride?: string) => {
-    let textToSpeak = textOverride || analysis?.audio_track?.description;
-    const isMissingText = !textToSpeak || textToSpeak.trim() === '';
-    const isLanguageMismatch = analysis?.audio_track?.language && analysis.audio_track.language !== selectedLanguage;
+    summaryAudioAbortRef.current?.abort();
+    const controller = new AbortController();
+    summaryAudioAbortRef.current = controller;
 
-    if (isMissingText) {
-      const generated = await regenerateTextSummary();
-      if (!generated) return;
-      textToSpeak = generated;
-    } else if (isLanguageMismatch) {
-      const currentLangName = LANGUAGES.find(l => l.code === analysis?.audio_track?.language)?.name || analysis?.audio_track?.language;
-      const targetLangName = LANGUAGES.find(l => l.code === selectedLanguage)?.name || selectedLanguage;
-
-      const shouldRegenerate = window.confirm(`The current text summary is in ${currentLangName}, but you have selected ${targetLangName}. Would you like to automatically regenerate the text summary before generating the audio?`);
-
-      if (shouldRegenerate) {
-        const generated = await regenerateTextSummary();
-        if (!generated) return;
-        textToSpeak = generated;
-      }
-    }
-
-    if (!textToSpeak) return;
-
-    setIsSummaryAudioLoading(true);
-    setSummaryAudioError(null);
     try {
-      const blob = await generateSpeechApi(textToSpeak, selectedVoice, selectedLanguage, speakingRate);
+      let textToSpeak = textOverride || analysis?.audio_track?.description;
+      const isMissingText = !textToSpeak || textToSpeak.trim() === '';
+      const isLanguageMismatch = analysis?.audio_track?.language && analysis.audio_track.language !== selectedLanguage;
+
+      if (isMissingText) {
+        const generated = await regenerateTextSummary();
+        if (!generated || controller.signal.aborted) return;
+        textToSpeak = generated;
+      } else if (isLanguageMismatch) {
+        const currentLangName = LANGUAGES.find(l => l.code === analysis?.audio_track?.language)?.name || analysis?.audio_track?.language;
+        const targetLangName = LANGUAGES.find(l => l.code === selectedLanguage)?.name || selectedLanguage;
+
+        const shouldRegenerate = window.confirm(`The current text summary is in ${currentLangName}, but you have selected ${targetLangName}. Would you like to automatically regenerate the text summary before generating the audio?`);
+
+        if (shouldRegenerate) {
+          const generated = await regenerateTextSummary();
+          if (!generated || controller.signal.aborted) return;
+          textToSpeak = generated;
+        }
+      }
+
+      if (!textToSpeak || controller.signal.aborted) return;
+
+      setIsSummaryAudioLoading(true);
+      setSummaryAudioError(null);
+      const blob = await generateSpeechApi(
+        textToSpeak,
+        selectedVoice,
+        selectedLanguage,
+        speakingRate,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
       saveAudio(blob);
       const url = URL.createObjectURL(blob);
       setSummaryAudioUrl(url);
@@ -341,9 +420,13 @@ export default function Home() {
         return newAnalysis;
       });
     } catch (err: unknown) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       setSummaryAudioError(err instanceof Error ? err.message : 'An unexpected error occurred.');
     } finally {
-      setIsSummaryAudioLoading(false);
+      if (summaryAudioAbortRef.current === controller) {
+        summaryAudioAbortRef.current = null;
+        setIsSummaryAudioLoading(false);
+      }
     }
   }, [analysis, selectedVoice, selectedLanguage, speakingRate, wordsPerMinute, maxSyncOffset, regenerateTextSummary]);
 
@@ -355,6 +438,7 @@ export default function Home() {
   }, [regenerateTextSummary]);
 
   useEffect(() => {
+    let cancelled = false;
     const loadLastSession = async () => {
       const savedPrompt = localStorage.getItem("userPrompt");
       if (savedPrompt) setPrompt(savedPrompt);
@@ -363,42 +447,91 @@ export default function Home() {
       const savedModel = localStorage.getItem("selectedModel");
       // Ignore models saved by earlier versions that the backend no longer accepts.
       if (savedModel && SUPPORTED_MODELS.includes(savedModel as ModelType)) setSelectedModel(savedModel as ModelType);
+      const savedVoice = localStorage.getItem("selectedVoice");
+      if (savedVoice && isSupportedVoice(savedVoice)) setSelectedVoice(savedVoice);
+      const savedLanguage = localStorage.getItem("selectedLanguage");
+      if (savedLanguage && isSupportedLanguage(savedLanguage)) setSelectedLanguage(savedLanguage);
       const savedSpeakingRate = localStorage.getItem("speakingRate");
-      if (savedSpeakingRate) setSpeakingRate(Number(savedSpeakingRate));
+      if (savedSpeakingRate) {
+        const parsedRate = Number(savedSpeakingRate);
+        if (isSupportedSpeakingRate(parsedRate)) setSpeakingRate(parsedRate);
+      }
       const savedWordsPerMinute = localStorage.getItem("wordsPerMinute");
-      if (savedWordsPerMinute) setWordsPerMinute(Number(savedWordsPerMinute));
+      if (savedWordsPerMinute) {
+        const parsedWpm = Number(savedWordsPerMinute);
+        if (isSupportedWordsPerMinute(parsedWpm)) setWordsPerMinute(parsedWpm);
+      }
       const savedMaxSyncOffset = localStorage.getItem("maxSyncOffset");
-      if (savedMaxSyncOffset) setMaxSyncOffset(Number(savedMaxSyncOffset));
+      if (savedMaxSyncOffset) {
+        const parsedOffset = Number(savedMaxSyncOffset);
+        if (isSupportedMaxSyncOffset(parsedOffset)) setMaxSyncOffset(parsedOffset);
+      }
       setSettingsRestored(true);
 
       const lastVideo = await loadVideo();
+      if (cancelled) return;
       if (lastVideo) {
         setFile(lastVideo);
         const url = URL.createObjectURL(lastVideo);
         setPreviewUrl(url);
       } else {
         const lastYoutubeUrl = await loadYoutubeUrl();
-        if (lastYoutubeUrl) {
+        if (cancelled) return;
+        if (lastYoutubeUrl && isYoutubeUrl(lastYoutubeUrl)) {
           setYoutubeUrl(lastYoutubeUrl);
           setYoutubeInput(lastYoutubeUrl);
         }
       }
       const lastAnalysis = await loadAnalysis();
-      if (lastAnalysis) {
-        const analysisData = lastAnalysis as Analysis;
-        if (analysisData.summary && !analysisData.audio_track) {
-          analysisData.audio_track = analysisData.summary;
-          delete analysisData.summary;
+      if (cancelled) return;
+      if (
+        lastAnalysis &&
+        typeof lastAnalysis === 'object' &&
+        !Array.isArray(lastAnalysis)
+      ) {
+        const candidate = lastAnalysis as Record<string, unknown>;
+        const hasValidScenes =
+          Array.isArray(candidate.scenes) &&
+          candidate.scenes.every(
+            (scene): scene is Scene =>
+              typeof scene === 'object' &&
+              scene !== null &&
+              !Array.isArray(scene) &&
+              typeof (scene as Record<string, unknown>).start === 'number' &&
+              Number.isFinite((scene as Record<string, unknown>).start) &&
+              typeof (scene as Record<string, unknown>).end === 'number' &&
+              Number.isFinite((scene as Record<string, unknown>).end) &&
+              typeof (scene as Record<string, unknown>).description === 'string'
+          );
+        if (hasValidScenes) {
+          const analysisData: Analysis = { ...(candidate as unknown as Analysis) };
+          if (analysisData.summary && !analysisData.audio_track) {
+            analysisData.audio_track = analysisData.summary;
+            delete analysisData.summary;
+          }
+          if (
+            analysisData.audio_track !== undefined &&
+            (typeof analysisData.audio_track !== 'object' ||
+              analysisData.audio_track === null ||
+              Array.isArray(analysisData.audio_track) ||
+              typeof analysisData.audio_track.description !== 'string')
+          ) {
+            delete analysisData.audio_track;
+          }
+          setAnalysis(analysisData);
         }
-        setAnalysis(analysisData);
       }
       const lastAudio = await loadAudio();
+      if (cancelled) return;
       if (lastAudio) {
         const url = URL.createObjectURL(lastAudio);
         setSummaryAudioUrl(url);
       }
     };
     loadLastSession();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // The settings are stored only once the saved ones have been applied. Before that the state
@@ -407,6 +540,8 @@ export default function Home() {
   useEffect(() => { if (settingsRestored) localStorage.setItem("userPrompt", prompt); }, [settingsRestored, prompt]);
   useEffect(() => { if (settingsRestored) localStorage.setItem("userAudioSummaryPrompt", audioSummaryPrompt); }, [settingsRestored, audioSummaryPrompt]);
   useEffect(() => { if (settingsRestored) localStorage.setItem("selectedModel", selectedModel); }, [settingsRestored, selectedModel]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("selectedVoice", selectedVoice); }, [settingsRestored, selectedVoice]);
+  useEffect(() => { if (settingsRestored) localStorage.setItem("selectedLanguage", selectedLanguage); }, [settingsRestored, selectedLanguage]);
   useEffect(() => { if (settingsRestored) localStorage.setItem("speakingRate", speakingRate.toString()); }, [settingsRestored, speakingRate]);
   useEffect(() => { if (settingsRestored) localStorage.setItem("wordsPerMinute", wordsPerMinute.toString()); }, [settingsRestored, wordsPerMinute]);
   useEffect(() => { if (settingsRestored) localStorage.setItem("maxSyncOffset", maxSyncOffset.toString()); }, [settingsRestored, maxSyncOffset]);
@@ -456,18 +591,56 @@ export default function Home() {
         event.target.value = '';
         return;
       }
+      abortControllerRef.current?.abort();
+      stopSceneAudio();
+      summaryAudioAbortRef.current?.abort();
+      summaryAudioAbortRef.current = null;
+      setIsSummaryAudioLoading(false);
+      setIsFullscreenPlaying(false);
       setError(null);
+      setYoutubeUrl("");
+      setYoutubeInput("");
       setFile(selectedFile);
       saveVideo(selectedFile);
       const url = URL.createObjectURL(selectedFile);
       setPreviewUrl(url);
+      setVideoDurationSeconds(null);
       setAnalysis(null);
       setSummaryAudioUrl(null);
       setSummaryAudioError(null);
+      setSummaryInstructions("");
       setActiveScene(null);
       clearAnalysis();
       clearAudio();
+      clearYoutubeUrl();
     }
+  };
+
+  /**
+   * Loads a validated YouTube URL and resets any state from a previous video source.
+   */
+  const handleLoadYoutubeUrl = () => {
+    const trimmed = youtubeInput.trim();
+    if (!isYoutubeUrl(trimmed)) return;
+    abortControllerRef.current?.abort();
+    stopSceneAudio();
+    summaryAudioAbortRef.current?.abort();
+    summaryAudioAbortRef.current = null;
+    setIsSummaryAudioLoading(false);
+    setIsFullscreenPlaying(false);
+    setError(null);
+    setFile(null);
+    setPreviewUrl(null);
+    setVideoDurationSeconds(null);
+    setAnalysis(null);
+    setSummaryAudioUrl(null);
+    setSummaryAudioError(null);
+    setSummaryInstructions("");
+    setActiveScene(null);
+    clearVideo();
+    clearAnalysis();
+    clearAudio();
+    setYoutubeUrl(trimmed);
   };
 
   /**
@@ -477,6 +650,10 @@ export default function Home() {
   const handleClear = async () => {
     // A running analysis belongs to the video that is cleared, so its result must not arrive later.
     abortControllerRef.current?.abort();
+    stopSceneAudio();
+    summaryAudioAbortRef.current?.abort();
+    summaryAudioAbortRef.current = null;
+    setIsSummaryAudioLoading(false);
     await clearVideo();
     await clearAnalysis();
     await clearAudio();
@@ -484,14 +661,16 @@ export default function Home() {
     setFile(null);
     setYoutubeUrl("");
     setYoutubeInput("");
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
-    // The duration belongs to the cleared video as well and must not size the next summary.
+    // The duration and custom instructions belong to the cleared video and must not affect the next one.
     setVideoDurationSeconds(null);
+    setSummaryInstructions("");
     setAnalysis(null);
     setSummaryAudioUrl(null);
     setSummaryAudioError(null);
     setActiveScene(null);
+    setError(null);
+    setIsFullscreenPlaying(false);
   };
 
   /**
@@ -598,6 +777,20 @@ export default function Home() {
     return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
   }, [previewUrl]);
 
+  useEffect(() => {
+    return () => { if (summaryAudioUrl) URL.revokeObjectURL(summaryAudioUrl); };
+  }, [summaryAudioUrl]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      stopSceneAudio(false);
+      summaryAudioAbortRef.current?.abort();
+      summaryAudioAbortRef.current = null;
+    };
+  }, [stopSceneAudio]);
+
   /**
    * Handled when the video metadata loads to capture its duration.
    * @param event - The generic synthetic React video event.
@@ -612,9 +805,13 @@ export default function Home() {
    * @return A promise that resolves when the analysis is successfully submitted and parsed.
    */
   const handleAnalyzeVideo = async () => {
+    stopSceneAudio();
+    summaryAudioAbortRef.current?.abort();
+    summaryAudioAbortRef.current = null;
+    setIsSummaryAudioLoading(false);
+    setIsFullscreenPlaying(false);
     setIsLoading(true);
     setAnalysis(null);
-    if (summaryAudioUrl) URL.revokeObjectURL(summaryAudioUrl);
     setSummaryAudioUrl(null);
     setSummaryAudioError(null);
     setActiveScene(null);
@@ -623,7 +820,9 @@ export default function Home() {
     clearAnalysis();
     clearAudio();
 
-    abortControllerRef.current = new AbortController();
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       let duration = videoDurationSeconds;
@@ -642,7 +841,7 @@ export default function Home() {
         youtubeUrl,
         prompt,
         selectedModel,
-        abortControllerRef.current.signal,
+        controller.signal,
         {
           audioSummaryPrompt,
           language: selectedLanguage,
@@ -651,7 +850,8 @@ export default function Home() {
           videoDurationSeconds: duration,
           summaryInstructions,
         }
-      ) as { analysis: Analysis };
+      );
+      if (controller.signal.aborted) return;
       const rawAnalysis = response.analysis;
       const newAnalysis: Analysis = {
         ...rawAnalysis,
@@ -669,7 +869,7 @@ export default function Home() {
       setAnalysis(newAnalysis);
       saveAnalysis(newAnalysis);
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
+      if (controller.signal.aborted || isAbortError(err)) return;
 
       const message = err instanceof Error ? err.message : "An unexpected error occurred.";
       // An error reported by the backend only has the details the server sent, if any.
@@ -677,8 +877,10 @@ export default function Home() {
 
       setError({ message, details });
     } finally {
-      setIsLoading(false);
-      abortControllerRef.current = null;
+      if (abortControllerRef.current === controller) {
+        setIsLoading(false);
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -699,22 +901,77 @@ export default function Home() {
    * @return A promise that resolves when the audio fetch returns successfully.
    */
   const handlePlayAudio = async (sceneIndex: number, text: string) => {
-    if (playingScene === sceneIndex) {
-      audioRef.current?.pause();
-      setPlayingScene(null);
+    if (playingScene === sceneIndex || isAudioLoading === sceneIndex) {
+      stopSceneAudio();
       return;
     }
-    if (audioRef.current) audioRef.current.pause();
+    stopSceneAudio();
+    const requestId = sceneAudioRequestIdRef.current;
+    const controller = new AbortController();
+    sceneAudioAbortRef.current = controller;
     setIsAudioLoading(sceneIndex);
-    setPlayingScene(null);
+
+    let createdUrl: string | null = null;
+    let createdAudio: HTMLAudioElement | null = null;
+    const cleanupCreatedAudio = () => {
+      if (createdAudio) {
+        createdAudio.onended = null;
+        createdAudio.onerror = null;
+        createdAudio.pause();
+        if (audioRef.current === createdAudio) {
+          audioRef.current = null;
+        }
+        createdAudio = null;
+      }
+      if (createdUrl) {
+        if (sceneAudioUrlRef.current === createdUrl) {
+          URL.revokeObjectURL(createdUrl);
+          sceneAudioUrlRef.current = null;
+        }
+        createdUrl = null;
+      }
+    };
+
     try {
-      const blob = await generateSpeechApi(text, selectedVoice, selectedLanguage, speakingRate);
+      const blob = await generateSpeechApi(
+        text,
+        selectedVoice,
+        selectedLanguage,
+        speakingRate,
+        controller.signal
+      );
+      if (controller.signal.aborted || sceneAudioRequestIdRef.current !== requestId) {
+        return;
+      }
       const url = URL.createObjectURL(blob);
-      audioRef.current = new Audio(url);
-      audioRef.current.play();
-      audioRef.current.onended = () => { setPlayingScene(null); };
+      createdUrl = url;
+      sceneAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      createdAudio = audio;
+      audioRef.current = audio;
+      const handleAudioFinished = () => {
+        cleanupCreatedAudio();
+        if (sceneAudioRequestIdRef.current === requestId) {
+          setPlayingScene(null);
+        }
+      };
+      audio.onended = handleAudioFinished;
+      audio.onerror = handleAudioFinished;
+      await audio.play();
+      if (controller.signal.aborted || sceneAudioRequestIdRef.current !== requestId) {
+        cleanupCreatedAudio();
+        return;
+      }
       setPlayingScene(sceneIndex);
     } catch (err: unknown) {
+      cleanupCreatedAudio();
+      if (
+        controller.signal.aborted ||
+        sceneAudioRequestIdRef.current !== requestId ||
+        isAbortError(err)
+      ) {
+        return;
+      }
       if (err instanceof ApiError) {
         setError({ message: err.message, details: err.details });
       } else if (err instanceof Error) {
@@ -723,7 +980,12 @@ export default function Home() {
         setError({ message: 'An unexpected error occurred.', details: String(err) });
       }
     } finally {
-      setIsAudioLoading(null);
+      if (sceneAudioAbortRef.current === controller) {
+        sceneAudioAbortRef.current = null;
+      }
+      if (sceneAudioRequestIdRef.current === requestId) {
+        setIsAudioLoading(null);
+      }
     }
   };
 
@@ -978,7 +1240,7 @@ export default function Home() {
 
               {!(
                 previewUrl ||
-                (youtubeUrl && youtubeUrl.startsWith('http'))
+                isYoutubeUrl(youtubeUrl)
               ) ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-2 flex-1">
                   <label className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-[var(--card-border)] rounded-2xl hover:border-[var(--primary)] hover:bg-[var(--primary)]/5 transition-all group cursor-pointer text-center h-full">
@@ -995,7 +1257,7 @@ export default function Home() {
                       type="file"
                       className="hidden"
                       onChange={handleFileChange}
-                      accept="video/*"
+                      accept={SUPPORTED_VIDEO_ACCEPT}
                     />
                   </label>
 
@@ -1020,26 +1282,24 @@ export default function Home() {
                           value={youtubeInput}
                           onChange={e => setYoutubeInput(e.target.value)}
                           onKeyDown={e => {
-                            if (
-                              e.key === 'Enter' &&
-                              youtubeInput.startsWith('http')
-                            ) {
-                              setYoutubeUrl(youtubeInput);
+                            if (e.key === 'Enter') {
+                              handleLoadYoutubeUrl();
                             }
                           }}
                         />
                         <button
-                          onClick={() => {
-                            if (youtubeInput.startsWith('http')) {
-                              setYoutubeUrl(youtubeInput);
-                            }
-                          }}
-                          disabled={!youtubeInput.startsWith('http')}
+                          onClick={handleLoadYoutubeUrl}
+                          disabled={!isYoutubeUrl(youtubeInput.trim())}
                           className="px-4 py-3 rounded-lg text-sm font-medium bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shadow-lg shadow-[var(--primary)]/20"
                         >
                           Load
                         </button>
                       </div>
+                      {youtubeInput.trim() && !isYoutubeUrl(youtubeInput.trim()) && (
+                        <p className="w-full text-left text-xs text-red-500 mt-2">
+                          Enter a valid https:// YouTube URL (youtube.com or youtu.be).
+                        </p>
+                      )}
                   </div>
                 </div>
               ) : (
@@ -1117,6 +1377,34 @@ export default function Home() {
                       }}
                     />
                   )}
+                </div>
+              )}
+
+              {(file || youtubeUrl) && !analysis && (
+                <div className="flex flex-col gap-3 pt-4 border-t border-[var(--card-border)]">
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <select
+                      aria-label="Audio description language"
+                      className="sm:w-48 bg-[var(--bg-surface)] border border-[var(--card-border)] rounded-lg p-2.5 text-sm outline-none focus:border-[var(--primary)]"
+                      value={selectedLanguage}
+                      onChange={e => setSelectedLanguage(e.target.value)}
+                      disabled={isLoading}
+                    >
+                      {LANGUAGES.map(lang => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Custom instructions for the summary (Optional)"
+                      value={summaryInstructions}
+                      onChange={e => setSummaryInstructions(e.target.value)}
+                      disabled={isLoading}
+                      className="flex-1 bg-[var(--bg-surface)] border border-[var(--card-border)] rounded-lg p-2.5 text-sm outline-none focus:border-[var(--primary)] transition-colors"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -1473,10 +1761,10 @@ export default function Home() {
                         {scene.description}
                       </p>
 
-                      {(scene.visibleText !== 'None' ||
-                        scene.spokenText !== 'None') && (
+                      {(hasSceneText(scene.visibleText) ||
+                        hasSceneText(scene.spokenText)) && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 pt-3 border-t border-[var(--card-border)]">
-                          {scene.visibleText !== 'None' && (
+                          {hasSceneText(scene.visibleText) && (
                             <div>
                               <span className="text-xs uppercase tracking-wider text-[var(--text-secondary)] block mb-1">
                                 On-Screen Text
@@ -1486,7 +1774,7 @@ export default function Home() {
                               </p>
                             </div>
                           )}
-                          {scene.spokenText !== 'None' && (
+                          {hasSceneText(scene.spokenText) && (
                             <div>
                               <span className="text-xs uppercase tracking-wider text-[var(--text-secondary)] block mb-1">
                                 Spoken
