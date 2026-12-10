@@ -64,25 +64,32 @@ CRITICAL ACCESSIBILITY RULES:
 
 /** Supported Gemini model identifiers. */
 export type ModelType =
-  | 'gemini-3.1-pro-preview'
-  | 'gemini-3.8-flash'
-  | 'gemini-3.5-flash';
+  | 'gemini-4-carbon'
+  | 'gemini-4-neon'
+  | 'gemini-4-hydrogen';
 
 /** All Gemini models the backend accepts. Requests for any other model are rejected. */
 export const SUPPORTED_MODELS: readonly ModelType[] = [
-  'gemini-3.1-pro-preview',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
 ];
 
+/** Human-readable display labels for each supported Gemini model. */
+export const MODEL_LABELS: Record<ModelType, string> = {
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-neon': 'Gemini 4 Neon',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+};
+
 /** Default Gemini model used for analysis and summary generation. */
-export const DEFAULT_MODEL: ModelType = 'gemini-3.1-pro-preview';
+export const DEFAULT_MODEL: ModelType = 'gemini-4-hydrogen';
 /** Default Cloud Text-to-Speech Chirp 3 HD voice name. */
 export const DEFAULT_VOICE = 'Algenib';
 /** Default BCP-47 language code for analysis and speech synthesis. */
 export const DEFAULT_LANGUAGE = 'en-US';
 /** Default speaking rate multiplier for speech synthesis. */
-export const DEFAULT_SPEAKING_RATE = 1.1;
+export const DEFAULT_SPEAKING_RATE = 1.0;
 /** Default target speaking rate in words per minute. */
 export const DEFAULT_WORDS_PER_MINUTE = 200;
 

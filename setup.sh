@@ -17,7 +17,9 @@
 # configures Cloud Build and runtime service accounts, and creates the upload bucket with
 # least-privilege access and a short retention lifecycle.
 
-set -e
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # --- Configuration ---
 if [[ -f configuration.env ]]; then
@@ -27,22 +29,22 @@ if [[ -f configuration.env ]]; then
   set +a
 fi
 
-if [[ -z "$SERVICE_NAME" ]]; then
+if [[ -z "${SERVICE_NAME:-}" ]]; then
   echo "Error: Please set your SERVICE_NAME in configuration.env"
   exit 1
 fi
 
-if [[ -z "$GCP_PROJECT_ID" ]]; then
+if [[ -z "${GCP_PROJECT_ID:-}" ]]; then
   echo "Error: Please set your GCP_PROJECT_ID in configuration.env"
   exit 1
 fi
 
-if [[ -z "$GCS_BUCKET_NAME" ]]; then
+if [[ -z "${GCS_BUCKET_NAME:-}" ]]; then
   echo "Error: Please set your GCS_BUCKET_NAME in configuration.env"
   exit 1
 fi
 
-if [[ -z "$CLOUD_RUN_REGION" ]]; then
+if [[ -z "${CLOUD_RUN_REGION:-}" ]]; then
   echo "Error: Please set your CLOUD_RUN_REGION in configuration.env"
   exit 1
 fi
@@ -59,16 +61,19 @@ gcloud services enable \
   cloudbuild.googleapis.com \
   iap.googleapis.com \
   aiplatform.googleapis.com \
-  videointelligence.googleapis.com \
   texttospeech.googleapis.com \
   storage.googleapis.com \
   --project="$PROJECT_ID"
 
-echo "Ensuring IAP service identity exists..."
+echo "Ensuring IAP and Vertex AI service identities exist..."
 gcloud beta services identity create \
   --service=iap.googleapis.com \
   --project="$PROJECT_ID" \
   --quiet > /dev/null 2>&1 || echo "Warning: Could not verify IAP service identity; continuing..."
+gcloud beta services identity create \
+  --service=aiplatform.googleapis.com \
+  --project="$PROJECT_ID" \
+  --quiet > /dev/null 2>&1 || echo "Warning: Could not verify Vertex AI service identity; continuing..."
 
 PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format="value(projectNumber)")
 if [[ -z "$PROJECT_NUMBER" ]]; then
@@ -156,21 +161,29 @@ gcloud storage buckets add-iam-policy-binding "$BUCKET_URL" \
     --member="serviceAccount:$SERVICE_ACCOUNT_EMAIL" \
     --role="roles/storage.objectAdmin" > /dev/null
 
+# Vertex AI reads staged uploads from Cloud Storage as the project's Vertex AI service agent.
+VERTEX_AI_SERVICE_AGENT="service-${PROJECT_NUMBER}@gcp-sa-aiplatform.iam.gserviceaccount.com"
+echo "Granting 'Storage Object Viewer' on $BUCKET_URL to Vertex AI service agent ($VERTEX_AI_SERVICE_AGENT)..."
+gcloud storage buckets add-iam-policy-binding "$BUCKET_URL" \
+    --project="$PROJECT_ID" \
+    --member="serviceAccount:$VERTEX_AI_SERVICE_AGENT" \
+    --role="roles/storage.objectViewer" > /dev/null
+
 # Uploaded videos are deleted right after analysis. The lifecycle rule removes anything left
 # behind (for example if an instance is shut down mid-request) after one day. Existing lifecycle
 # rules are never overwritten.
 EXISTING_LIFECYCLE=$(gcloud storage buckets describe "$BUCKET_URL" --project="$PROJECT_ID" --format="value(lifecycle_config)")
 if [[ -z "$EXISTING_LIFECYCLE" ]]; then
-  echo "Adding a 1-day deletion lifecycle rule for video-intelligence/ uploads..."
+  echo "Adding a 1-day deletion lifecycle rule for uploads/..."
   LIFECYCLE_FILE=$(mktemp)
   trap 'rm -f "$LIFECYCLE_FILE"' EXIT
   cat > "$LIFECYCLE_FILE" <<'EOF'
-{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["video-intelligence/"]}}]}
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["uploads/"]}}]}
 EOF
   gcloud storage buckets update "$BUCKET_URL" --project="$PROJECT_ID" --lifecycle-file="$LIFECYCLE_FILE" > /dev/null
 else
   echo "Warning: $BUCKET_URL already has lifecycle rules, which were left unchanged."
-  echo "     Add a rule that deletes objects under video-intelligence/ after 1 day."
+  echo "     Add a rule that deletes objects under uploads/ after 1 day."
 fi
 
 # Earlier versions granted 'Storage Object Admin' on the whole project. Report it so it can be removed.

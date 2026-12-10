@@ -15,30 +15,55 @@
  * limitations under the License.
  */
 
-import type {PricingConfig} from './server/pricing';
+import {isValidAnalysisPayload, type ValidatedAnalysisPayload} from './validation';
 
 /**
- * API error payload returned by backend endpoints.
+ * Error reported by a backend endpoint, with the optional developer details of its payload.
  */
-export interface ApiError {
-  message: string;
+export class ApiError extends Error {
   details?: string;
+
+  /**
+   * @param message - The error message to show to the user.
+   * @param details - The developer details sent by the server, if any.
+   */
+  constructor(message: string, details?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.details = details;
+  }
+}
+
+/**
+ * Builds the error for a failed response.
+ *
+ * The API routes answer with a JSON payload `{error, details}`. A response that never reached
+ * them is not JSON (Cloud Run answers 413 and 504 with an HTML page), so it is reported with
+ * its HTTP status instead.
+ *
+ * @param response - The response with an error status.
+ * @param fallbackMessage - Names the failed operation if the server sent no error message.
+ * @return The error to throw.
+ */
+async function toApiError(response: Response, fallbackMessage: string): Promise<ApiError> {
+  const body = await response.text();
+  let payload: {error?: unknown; details?: unknown} | null = null;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    // Not JSON: report the HTTP status below.
+  }
+  if (typeof payload?.error === 'string' && payload.error) {
+    return new ApiError(payload.error, typeof payload.details === 'string' ? payload.details : undefined);
+  }
+  return new ApiError(`${fallbackMessage} (HTTP ${response.status}).`);
 }
 
 /**
  * Response returned by the video analysis endpoint.
  */
 export interface AnalyzeVideoResponse {
-  analysis: unknown;
-  usageMetadata?: {
-    promptTokenCount?: number;
-    candidatesTokenCount?: number;
-    totalTokenCount?: number;
-    cachedContentTokenCount?: number;
-    toolUsePromptTokenCount?: number;
-    thoughtsTokenCount?: number;
-  };
-  estimatedCost?: number;
+  analysis: ValidatedAnalysisPayload;
 }
 
 /**
@@ -48,33 +73,43 @@ export interface AnalyzeVideoResponse {
  * @param voice - The name of the voice to use.
  * @param language - The language code (e.g., 'en-US').
  * @param speakingRate - The speed of the synthesized speech.
+ * @param signal - Optional AbortSignal to cancel the fetch request.
  * @return A promise that resolves to a Blob containing the audio data.
+ * @throws ApiError if the server answers with an error status.
  */
 export async function generateSpeechApi(
   text: string,
   voice: string,
   language: string,
-  speakingRate: number
-): Promise<{ blob: Blob, characters: number, estimatedCost: number }> {
+  speakingRate: number,
+  signal?: AbortSignal
+): Promise<Blob> {
   const response = await fetch('/api/text-to-speech', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice, language, speakingRate }),
+    signal,
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw { message: errorData.error || 'Error generating audio.', details: errorData.details } as ApiError;
+    throw await toApiError(response, 'Error generating audio');
   }
 
-  const characters = Number(response.headers.get('X-TTS-Characters') || '0');
-  const estimatedCost = Number(response.headers.get('X-TTS-Estimated-Cost') || '0');
-  const blob = await response.blob();
-
-  return { blob, characters, estimatedCost };
+  return response.blob();
 }
 
-
+/**
+ * Optional audio summary settings forwarded to /api/analyze so the initial audio description
+ * script is returned in the same Gemini call as the scene breakdown.
+ */
+export interface AnalyzeVideoOptions {
+  audioSummaryPrompt?: string;
+  language?: string;
+  wordsPerMinute?: number;
+  maxSyncOffset?: number;
+  videoDurationSeconds?: number | null;
+  summaryInstructions?: string;
+}
 
 /**
  * Calls the /api/analyze route.
@@ -84,20 +119,45 @@ export async function generateSpeechApi(
  * @param prompt - The instruction prompt for the analysis.
  * @param model - The identifier of the AI model to use.
  * @param signal - Optional AbortSignal to cancel the fetch request.
- * @return A promise that resolves to an object containing the parsed analysis and usage metadata.
+ * @param options - Optional audio summary instructions, language, and pacing parameters.
+ * @return A promise that resolves to an object containing the parsed analysis.
+ * @throws ApiError if the server answers with an error status.
  */
 export async function analyzeVideoApi(
   file: File | null,
   youtubeUrl: string | null,
   prompt: string,
   model: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: AnalyzeVideoOptions
 ): Promise<AnalyzeVideoResponse> {
   const formData = new FormData();
   if (file) formData.append("file", file);
   if (youtubeUrl) formData.append("youtubeUrl", youtubeUrl);
   formData.append("prompt", prompt);
   formData.append("model", model);
+  if (options?.audioSummaryPrompt) {
+    formData.append("audioSummaryPrompt", options.audioSummaryPrompt);
+  }
+  if (options?.language) {
+    formData.append("language", options.language);
+  }
+  if (typeof options?.wordsPerMinute === 'number') {
+    formData.append("wordsPerMinute", options.wordsPerMinute.toString());
+  }
+  if (typeof options?.maxSyncOffset === 'number') {
+    formData.append("maxSyncOffset", options.maxSyncOffset.toString());
+  }
+  if (
+    typeof options?.videoDurationSeconds === 'number' &&
+    Number.isFinite(options.videoDurationSeconds) &&
+    options.videoDurationSeconds > 0
+  ) {
+    formData.append("videoDurationSeconds", options.videoDurationSeconds.toString());
+  }
+  if (options?.summaryInstructions?.trim()) {
+    formData.append("summaryInstructions", options.summaryInstructions.trim());
+  }
 
   const response = await fetch("/api/analyze", {
     method: "POST",
@@ -106,32 +166,32 @@ export async function analyzeVideoApi(
   });
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw { message: errorData.error || "An error occurred.", details: errorData.details } as ApiError;
+    throw await toApiError(response, 'Error analyzing video');
   }
 
-  const data = await response.json();
+  let data: unknown = null;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw error;
+    }
+  }
+  let rawAnalysis =
+    data && typeof data === 'object' && 'analysis' in data
+      ? (data as { analysis: unknown }).analysis
+      : null;
+  if (typeof rawAnalysis === 'string') {
+    try {
+      rawAnalysis = JSON.parse(rawAnalysis);
+    } catch {
+      throw new ApiError('The server returned an invalid analysis response. Please try again.');
+    }
+  }
+  if (!isValidAnalysisPayload(rawAnalysis)) {
+    throw new ApiError('The server returned an incomplete analysis response. Please try again.');
+  }
   return {
-    analysis: typeof data.analysis === 'string' ? JSON.parse(data.analysis) : data.analysis,
-    usageMetadata: data.usageMetadata,
-    estimatedCost: data.estimatedCost
+    analysis: rawAnalysis,
   };
-}
-
-/**
- * Fetches the backend pricing configuration.
- *
- * @return A promise resolving to the pricing config JSON object.
- */
-export async function getPricingApi(): Promise<PricingConfig> {
-  const response = await fetch("/api/pricing", {
-    method: "GET",
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json();
-    throw { message: errorData.error || "Failed to fetch pricing config.", details: errorData.details } as ApiError;
-  }
-
-  return response.json();
 }

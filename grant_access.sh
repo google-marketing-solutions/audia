@@ -13,14 +13,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Grants the configured members access to the IAP protected Cloud Run service.
+# Grants the deploying principal access to the IAP protected Cloud Run service.
 #
-# The bindings are scoped to the service itself instead of the project, so members do not
-# gain access to the other IAP protected services running in the same project.
+# The binding is scoped to the service itself instead of the project, so the principal does
+# not gain access to the other IAP protected services running in the same project.
+# Additional principals can be granted access afterwards with
+# `gcloud iap web add-iam-policy-binding`.
 # IAP only exposes its IAM resource once the service exists, therefore this script has to
 # run after the Cloud Run deployment.
 
-set -e
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # --- Configuration ---
 if [[ -f configuration.env ]]; then
@@ -30,39 +34,40 @@ if [[ -f configuration.env ]]; then
   set +a
 fi
 
-if [[ -z "$GCP_PROJECT_ID" ]] || [[ -z "$SERVICE_NAME" ]] || [[ -z "$CLOUD_RUN_REGION" ]]; then
+if [[ -n "${IAP_MEMBERS:-}" ]]; then
+  echo "Warning: IAP_MEMBERS in configuration.env is no longer used and was ignored."
+  echo "         Existing IAP bindings are unchanged. Grant access to additional principals with"
+  echo "         'gcloud iap web add-iam-policy-binding' (see README.md)."
+fi
+
+if [[ -z "${GCP_PROJECT_ID:-}" ]] || [[ -z "${SERVICE_NAME:-}" ]] || [[ -z "${CLOUD_RUN_REGION:-}" ]]; then
   echo "Error: Please set GCP_PROJECT_ID, SERVICE_NAME and CLOUD_RUN_REGION in configuration.env"
   exit 1
 fi
 
 IAP_ROLE="roles/iap.httpsResourceAccessor"
 
-# The deploying user is always included so that a fresh deployment stays reachable.
-CURRENT_USER=$(gcloud config get-value account)
-MEMBERS="$IAP_MEMBERS"
-if [[ -n "$CURRENT_USER" ]]; then
-  MEMBERS="user:${CURRENT_USER},${MEMBERS}"
-fi
-
-# Public principals would expose the app, its Gemini quota and its service account to anyone.
-if echo "$MEMBERS" | tr ',' '\n' | grep -q -E '^[[:space:]]*(allUsers|allAuthenticatedUsers)[[:space:]]*$'; then
-  echo "Error: IAP_MEMBERS must not contain allUsers or allAuthenticatedUsers."
-  echo "     Use named principals such as user:alice@example.com or group:team@example.com."
+# Only the deploying principal is granted access so that a fresh deployment stays reachable.
+CURRENT_USER=$(gcloud config get-value account 2>/dev/null || true)
+if [[ -z "$CURRENT_USER" ]]; then
+  echo "Error: No active gcloud account. Run 'gcloud auth login' first."
   exit 1
 fi
+if [[ "$CURRENT_USER" == *.gserviceaccount.com ]]; then
+  MEMBER="serviceAccount:${CURRENT_USER}"
+else
+  MEMBER="user:${CURRENT_USER}"
+fi
 
-echo "Granting IAP access to '$SERVICE_NAME' in '$CLOUD_RUN_REGION'..."
-echo "$MEMBERS" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | while read -r MEMBER; do
-  echo "   -> $MEMBER"
-  gcloud beta iap web add-iam-policy-binding \
-    --resource-type=cloud-run \
-    --service="$SERVICE_NAME" \
-    --region="$CLOUD_RUN_REGION" \
-    --project="$GCP_PROJECT_ID" \
-    --member="$MEMBER" \
-    --role="$IAP_ROLE" \
-    --quiet > /dev/null
-done
+echo "Granting IAP access on '$SERVICE_NAME' in '$CLOUD_RUN_REGION' to $MEMBER..."
+gcloud iap web add-iam-policy-binding \
+  --resource-type=cloud-run \
+  --service="$SERVICE_NAME" \
+  --region="$CLOUD_RUN_REGION" \
+  --project="$GCP_PROJECT_ID" \
+  --member="$MEMBER" \
+  --role="$IAP_ROLE" \
+  --quiet > /dev/null
 echo "IAP access granted."
 
 # Only the IAP service agent should be able to invoke the service. Anything else could reach
@@ -102,7 +107,8 @@ if [[ -n "$PROJECT_INVOKERS" ]]; then
   echo "Warning: these principals hold 'roles/run.invoker' on the whole project:"
   echo "$PROJECT_INVOKERS" | sed 's/^/     /'
   echo "     IAP still blocks them at the ingress, but the role should be scoped to the"
-  echo "     services that actually need it. This project is shared, so review before removing."
+  echo "     services that actually need it. Other services in the project may rely on"
+  echo "     the role, so review before removing."
 fi
 
 echo "Access configuration complete."

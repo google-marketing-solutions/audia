@@ -17,19 +17,30 @@
 
 "use server";
 
-import {GoogleGenAI} from '@google/genai';
-import {calculateGeminiCost} from '@/app/lib/server/pricing';
+import {FinishReason, GoogleGenAI, ThinkingLevel} from '@google/genai';
 import {getVertexLocation, isSupportedModel, toClientErrorDetails} from '@/app/lib/validation';
 
 /**
- * Generates content using Vertex AI Gemini and returns the text, usage metadata, and estimated cost.
+ * Generates content using Vertex AI Gemini and returns the generated text.
+ *
+ * Failures are returned instead of thrown: Next.js withholds the message of an error thrown by
+ * a Server Action in production builds, so it would never reach the user.
+ *
+ * @param prompt - The prompt to send to the model.
+ * @param model - The identifier of the Gemini model to use.
+ * @param schema - Optional JSON schema the response has to follow.
+ * @return The generated text, or an error message that is safe to show to the user.
  */
-export async function generateContentAction(prompt: string, model: string, schema?: Record<string, unknown>) {
+export async function generateContentAction(
+  prompt: string,
+  model: string,
+  schema?: Record<string, unknown>
+): Promise<{text?: string; error?: string}> {
   if (!isSupportedModel(model)) {
-    throw new Error('Unsupported model.');
+    return { error: 'Unsupported model.' };
   }
   if (typeof prompt !== 'string' || !prompt.trim()) {
-    throw new Error('A prompt is required.');
+    return { error: 'A prompt is required.' };
   }
 
   try {
@@ -45,7 +56,12 @@ export async function generateContentAction(prompt: string, model: string, schem
       location: getVertexLocation(),
     });
 
-    const config: Record<string, unknown> = {};
+    const config: Record<string, unknown> = {
+      thinkingConfig: {
+        includeThoughts: false,
+        thinkingLevel: ThinkingLevel.MEDIUM,
+      },
+    };
     if (schema) {
       config.responseMimeType = "application/json";
       config.responseSchema = schema;
@@ -54,18 +70,35 @@ export async function generateContentAction(prompt: string, model: string, schem
     const response = await ai.models.generateContent({
       model,
       contents: prompt,
-      ...(Object.keys(config).length > 0 && { config }),
+      config,
     });
 
-    const estimatedCost = calculateGeminiCost(response);
+    const finishReason = response.candidates?.[0]?.finishReason;
+    const blockReason = response.promptFeedback?.blockReason;
+    if (finishReason === FinishReason.MAX_TOKENS) {
+      console.error(
+        `Gemini response truncated in generateContentAction (finishReason=${finishReason}, blockReason=${blockReason ?? 'NONE'}).`
+      );
+      return {
+        error:
+          'The generated summary was truncated because it exceeded the model output limit. Try shorter instructions or a shorter video.',
+      };
+    }
+
+    if (!response.text?.trim()) {
+      console.error(
+        `Gemini returned an empty response in generateContentAction (finishReason=${finishReason ?? 'UNKNOWN'}, blockReason=${blockReason ?? 'NONE'}).`
+      );
+      return {
+        error: 'The model did not return a response. Please try again.',
+      };
+    }
 
     return {
       text: response.text,
-      usageMetadata: response.usageMetadata,
-      estimatedCost,
     };
   } catch (error) {
     const details = toClientErrorDetails('Error in generateContentAction', error);
-    throw new Error(details ?? 'Error generating content. Please check the server logs.');
+    return { error: details ?? 'Error generating content. Please check the server logs.' };
   }
 }

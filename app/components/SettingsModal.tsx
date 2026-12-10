@@ -16,17 +16,29 @@
  */
 
 import {AnimatePresence, motion} from 'framer-motion';
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {Play, RotateCcw, Settings, Info} from 'react-feather';
-import {getPricingApi} from '../lib/api';
-import type {PricingConfig} from '../lib/server/pricing';
+import {generateSpeechApi} from '../lib/api';
 import {
   APP_VERSION,
+  DEFAULT_LANGUAGE,
+  DEFAULT_MODEL,
   DEFAULT_SPEAKING_RATE,
+  DEFAULT_VOICE,
   DEFAULT_WORDS_PER_MINUTE,
   DEFAULT_MAX_SYNC_OFFSET,
+  MODEL_LABELS,
+  SUPPORTED_MODELS,
   ModelType,
 } from '../lib/constants';
+
+/** Localized voice preview phrases matching the supported BCP-47 languages. */
+const VOICE_PREVIEW_TEMPLATES = new Map<string, (voice: string) => string>([
+  ['en-US', (voice) => `Hello, this is a preview of the ${voice} voice.`],
+  ['es-ES', (voice) => `Hola, esta es una vista previa de la voz ${voice}.`],
+  ['fr-FR', (voice) => `Bonjour, voici un aperçu de la voix ${voice}.`],
+  ['de-DE', (voice) => `Hallo, dies ist eine Vorschau der Stimme ${voice}.`],
+]);
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -50,16 +62,6 @@ interface SettingsModalProps {
     wordsPerMinute: number;
     maxSyncOffset: number;
   };
-  sessionCostData?: {
-    totalPromptTokens: number;
-    totalCandidatesTokens: number;
-    totalCachedTokens: number;
-    totalThoughtsTokens: number;
-    ttsCharacters: number;
-    geminiRuns: number;
-    ttsRuns: number;
-    totalEstimatedCost: number;
-  };
   voices: Array<{ name: string; gender: string; url: string }>;
   defaultPrompt: string;
   defaultAudioSummaryPrompt: string;
@@ -69,6 +71,16 @@ interface SettingsModalProps {
   defaultWordsPerMinute?: number;
   defaultMaxSyncOffset?: number;
   highlightModel?: boolean;
+}
+
+/** Checks whether an error represents an aborted fetch or media playback request. */
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
 }
 
 /**
@@ -82,12 +94,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onSave,
   initialSettings,
-  sessionCostData,
   voices,
   defaultPrompt,
   defaultAudioSummaryPrompt,
-  defaultModel = 'gemini-3.1-pro-preview',
-  defaultVoice = 'Algenib',
+  defaultModel = DEFAULT_MODEL,
+  defaultVoice = DEFAULT_VOICE,
   defaultSpeakingRate = DEFAULT_SPEAKING_RATE,
   defaultWordsPerMinute = DEFAULT_WORDS_PER_MINUTE,
   defaultMaxSyncOffset = DEFAULT_MAX_SYNC_OFFSET,
@@ -109,42 +120,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     initialSettings.maxSyncOffset
   );
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
-  const [pricingConfig, setPricingConfig] = useState<PricingConfig | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewAudioUrlRef = useRef<string | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    getPricingApi()
-      .then(cfg => setPricingConfig(cfg))
-      .catch(console.error);
+  const stopPreviewAudio = useCallback((resetLoading = false) => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    if (previewAudioRef.current) {
+      const audio = previewAudioRef.current;
+      previewAudioRef.current = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onpause = null;
+      audio.pause();
+    }
+    if (previewAudioUrlRef.current) {
+      URL.revokeObjectURL(previewAudioUrlRef.current);
+      previewAudioUrlRef.current = null;
+    }
+    if (resetLoading) {
+      setIsPreviewLoading(false);
+    }
   }, []);
 
-  const getEstimatedCost = () => {
-    if (!sessionCostData) return '0.0000';
-    return sessionCostData.totalEstimatedCost.toFixed(4);
-  };
-
-  const isFlash = model.includes('flash');
-  const inputPrice = pricingConfig
-    ? isFlash
-      ? pricingConfig.gemini.flash.inputPer1M
-      : pricingConfig.gemini.pro.inputPer1M
-    : '...';
-  const outputPrice = pricingConfig
-    ? isFlash
-      ? pricingConfig.gemini.flash.outputPer1M
-      : pricingConfig.gemini.pro.outputPer1M
-    : '...';
-  const ttsPrice = pricingConfig ? pricingConfig.tts.chirp3HdPer1MChars : '...';
-
-  // Cleanup preview audio on unmount
+  // Cleanup preview audio, in-flight request, and blob URL on unmount
   useEffect(() => {
     return () => {
-      if (previewAudioRef.current) {
-        previewAudioRef.current.pause();
-        previewAudioRef.current = null;
-      }
+      stopPreviewAudio();
     };
-  }, []);
+  }, [stopPreviewAudio]);
 
   // Handle ESC key to close and Enter to save
   useEffect(() => {
@@ -179,42 +185,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, onClose, onSave, prompt, audioSummaryPrompt, model, voice, speakingRate, wordsPerMinute, maxSyncOffset]);
 
   const handlePreviewVoice = async () => {
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      previewAudioRef.current = null;
-    }
+    stopPreviewAudio();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     setIsPreviewLoading(true);
+    setPreviewError(null);
     try {
-      const response = await fetch('/api/text-to-speech', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: `Hello, this is a preview of the ${voice} voice.`,
-          voice,
-          language: initialSettings.language,
-          speakingRate,
-        }),
-      });
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        previewAudioRef.current = audio;
-        audio.play().catch(err => {
-          if (err.name !== 'AbortError') {
-            console.error('Error playing preview:', err);
-          }
-        });
-        audio.onended = () => {
+      const previewTemplate = VOICE_PREVIEW_TEMPLATES.get(initialSettings.language);
+      const previewLanguage = previewTemplate ? initialSettings.language : DEFAULT_LANGUAGE;
+      const defaultTemplate = VOICE_PREVIEW_TEMPLATES.get(DEFAULT_LANGUAGE)!;
+      const previewText = (previewTemplate ?? defaultTemplate)(voice);
+      const blob = await generateSpeechApi(
+        previewText,
+        voice,
+        previewLanguage,
+        speakingRate,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      previewAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      let cleanedUp = false;
+      const cleanupPreview = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.onpause = null;
+        if (previewAbortRef.current === controller) {
+          previewAbortRef.current = null;
+        }
+        if (previewAudioUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          previewAudioUrlRef.current = null;
+        }
+        if (previewAudioRef.current === audio) {
           previewAudioRef.current = null;
-          setIsPreviewLoading(false);
-        };
-      } else {
-        console.error('Failed to generate preview audio');
-        setIsPreviewLoading(false);
-      }
+          if (!controller.signal.aborted) {
+            setIsPreviewLoading(false);
+          }
+        }
+      };
+      audio.onended = cleanupPreview;
+      audio.onpause = cleanupPreview;
+      audio.onerror = () => {
+        if (!controller.signal.aborted) {
+          setPreviewError('Failed to play preview audio.');
+        }
+        cleanupPreview();
+      };
+      audio.play().catch(err => {
+        if (!controller.signal.aborted && !isAbortError(err)) {
+          setPreviewError(err instanceof Error ? err.message : 'Error playing preview audio.');
+        }
+        cleanupPreview();
+      });
     } catch (err) {
-      console.error('Error generating preview audio', err);
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
+      if (controller.signal.aborted || isAbortError(err)) return;
+      setPreviewError(err instanceof Error ? err.message : 'Failed to generate preview audio.');
       setIsPreviewLoading(false);
     }
   };
@@ -297,15 +330,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={model}
                       onChange={e => setModel(e.target.value as ModelType)}
                     >
-                      <option value="gemini-3.1-pro-preview">
-                        Gemini 3.1 Pro Preview
-                      </option>
-                      <option value="gemini-3.8-flash">
-                        Gemini 3.8 Flash
-                      </option>
-                      <option value="gemini-3.5-flash">
-                        Gemini 3.5 Flash
-                      </option>
+                      {SUPPORTED_MODELS.map(modelId => (
+                        <option key={modelId} value={modelId}>
+                          {MODEL_LABELS[modelId]}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -317,7 +346,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <select
                       className="w-full bg-[var(--bg-surface)] border border-[var(--card-border)] rounded-lg p-3 text-sm outline-none focus:border-[var(--primary)]"
                       value={voice}
-                      onChange={e => setVoice(e.target.value)}
+                      onChange={e => {
+                        stopPreviewAudio(true);
+                        setVoice(e.target.value);
+                        setPreviewError(null);
+                      }}
                     >
                       {voices.map(v => (
                         <option key={v.name} value={v.name}>
@@ -337,6 +370,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
                     </button>
                   </div>
+                  {previewError && (
+                    <p className="text-xs text-red-500 mt-1.5">{previewError}</p>
+                  )}
                 </div>
 
                 <div className="md:col-span-2">
@@ -413,118 +449,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
-
-              {sessionCostData &&
-                (sessionCostData.geminiRuns > 0 ||
-                  sessionCostData.ttsRuns > 0) && (
-                  <div className="hidden mt-6 p-4 bg-[var(--primary)]/5 border border-[var(--primary)]/20 rounded-xl">
-                    <h3 className="text-sm font-semibold text-[var(--foreground)] mb-4 flex items-center justify-between">
-                      <div>
-                        Total Session Cost
-                        <span className="block text-[10px] font-normal text-[var(--text-secondary)]">
-                          Since last video load
-                        </span>
-                      </div>
-                      <span className="font-bold text-[var(--primary)] text-right">
-                        ${getEstimatedCost()}
-                      </span>
-                    </h3>
-
-                    {sessionCostData.geminiRuns > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-[10px] uppercase font-bold tracking-wider text-[var(--text-secondary)] mb-2 flex justify-between">
-                          <span>
-                            Gemini API ({sessionCostData.geminiRuns} generation
-                            {sessionCostData.geminiRuns > 1 ? 's' : ''})
-                          </span>
-                          <span className="opacity-70 normal-case">
-                            ${inputPrice}/1M In, ${outputPrice}/1M Out
-                          </span>
-                        </h4>
-                        <div className="grid grid-cols-2 gap-4 text-xs">
-                          <div>
-                            <span className="block text-[var(--text-secondary)] opacity-80">
-                              Total Input
-                            </span>
-                            <span className="font-medium">
-                              {sessionCostData.totalPromptTokens.toLocaleString()}
-                            </span>
-                          </div>
-                          {sessionCostData.totalCachedTokens > 0 && (
-                            <div>
-                              <span className="block text-[var(--text-secondary)] opacity-80">
-                                Cached Input
-                              </span>
-                              <span className="font-medium text-green-600 dark:text-green-400">
-                                {sessionCostData.totalCachedTokens.toLocaleString()}
-                              </span>
-                            </div>
-                          )}
-                          <div>
-                            <span className="block text-[var(--text-secondary)] opacity-80">
-                              Total Output
-                            </span>
-                            <span className="font-medium">
-                              {sessionCostData.totalCandidatesTokens.toLocaleString()}
-                            </span>
-                          </div>
-                          {sessionCostData.totalThoughtsTokens > 0 && (
-                            <div>
-                              <span className="block text-[var(--text-secondary)] opacity-80">
-                                Thinking Tokens*
-                              </span>
-                              <span className="font-medium text-amber-600 dark:text-amber-400">
-                                {sessionCostData.totalThoughtsTokens.toLocaleString()}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {sessionCostData.ttsRuns > 0 && (
-                      <div className="mb-2 pt-3 border-t border-[var(--primary)]/10">
-                        <h4 className="text-[10px] uppercase font-bold tracking-wider text-[var(--text-secondary)] mb-2 flex justify-between">
-                          <span>
-                            Cloud TTS ({sessionCostData.ttsRuns} generation
-                            {sessionCostData.ttsRuns > 1 ? 's' : ''})
-                          </span>
-                          <span className="opacity-70 normal-case">
-                            Chirp3 HD (${ttsPrice}/1M)
-                          </span>
-                        </h4>
-                        <div className="text-xs">
-                          <span className="block text-[var(--text-secondary)] opacity-80">
-                            Synthesized Characters
-                          </span>
-                          <span className="font-medium">
-                            {sessionCostData.ttsCharacters.toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <p className="text-[10px] text-[var(--text-secondary)] italic mt-4 pt-3 border-t border-[var(--primary)]/10">
-                      * Estimated total costs for the current session. Gemini
-                      output limits include &quot;thinking&quot; tokens. Actual
-                      costs depend on cloud billing tier. See{' '}
-                      <a
-                        href="https://cloud.google.com/vertex-ai/generative-ai/pricing"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[var(--primary)] hover:underline"
-                      >
-                        Pricing Docs
-                      </a>
-                      .
-                    </p>
-                  </div>
-                )}
             </div>
 
             <div className="flex justify-between items-center mt-8 pt-4 border-t border-[var(--card-border)]">
               <button
                 onClick={() => {
+                  stopPreviewAudio(true);
                   setPrompt(defaultPrompt);
                   setAudioSummaryPrompt(defaultAudioSummaryPrompt);
                   setModel(defaultModel);
@@ -532,6 +462,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setSpeakingRate(defaultSpeakingRate);
                   setWordsPerMinute(defaultWordsPerMinute);
                   setMaxSyncOffset(defaultMaxSyncOffset);
+                  setPreviewError(null);
                 }}
                 className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--primary)] transition-colors"
               >

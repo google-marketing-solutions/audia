@@ -15,12 +15,22 @@
  * limitations under the License.
  */
 
-import {NextResponse} from 'next/server';
-import {PRICING_CONFIG} from '@/app/lib/server/pricing';
+import {register} from 'node:module';
 
-/**
- * Returns the backend pricing configuration for Gemini and Cloud Text-to-Speech.
- */
-export async function GET() {
-  return NextResponse.json(PRICING_CONFIG);
+const loaderSource = `
+export async function resolve(specifier, context, nextResolve) {
+  try {
+    return await nextResolve(specifier, context);
+  } catch (error) {
+    if (
+      (specifier.startsWith('./') || specifier.startsWith('../')) &&
+      !/\\.[cm]?[jt]sx?$/.test(specifier)
+    ) {
+      return nextResolve(specifier + '.ts', context);
+    }
+    throw error;
+  }
 }
+`;
+
+register(`data:text/javascript,${encodeURIComponent(loaderSource)}`);
